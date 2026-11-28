@@ -6,6 +6,16 @@
 - 核心思路：**大模型只做"想"（低频高层意图），本地逻辑负责"手"（每帧输入）**。
   DeepSeek 掉线/超时时，游戏插件用自己的规则继续玩。
 
+## Windows 一键使用（推荐）
+
+1. 打开 https://github.com/xialing0721/-/tree/claude/elegant-ramanujan-6xr3cg ，点绿色 **Code → Download ZIP**，
+   解压到桌面（比如 `桌面\vrc-ai`）。
+2. 双击 **`install.bat`**：自动安装 Python（如果没有）和所有依赖，然后按提示填写 DeepSeek 密钥、
+   自己的 VRChat 名字、要开启的功能。设置保存在本机的 `.env` 文件里。
+3. 打开 VRChat（建议私人房间，OSC 已启用），双击 **`selftest.bat`**：逐项实机检查并回答几个"看到了吗"的问题，
+   最后生成 `selftest_report.txt`，把内容发给 Claude 即可（报告里没有密钥）。
+4. 双击 **`start.bat`** 启动 AI，按 Ctrl+C 停止。
+
 ## 快速开始
 
 ```bash

@@ -1,8 +1,32 @@
-"""Runtime configuration, read from environment variables."""
+"""Runtime configuration, read from environment variables (and a local .env file, if present)."""
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
+
+ENV_FILE = Path(os.environ.get("VRC_AI_ENV_FILE", Path(__file__).resolve().parent.parent / ".env"))
+
+
+def load_env_file(path: Path = ENV_FILE) -> dict[str, str]:
+    """KEY=VALUE lines; real environment variables win. Written by the Windows setup wizard."""
+    values: dict[str, str] = {}
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return values
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        values[k.strip()] = v.strip().strip('"').strip("'")
+    for k, v in values.items():
+        os.environ.setdefault(k, v)
+    return values
+
+
+load_env_file()
 
 
 def _env(name: str, default: str) -> str:
