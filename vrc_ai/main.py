@@ -41,10 +41,12 @@ class Agent:
         self.chat = Chat(self.osc, self.llm, cfg.persona, cfg.chat_min_interval)
         self.action = Action.stop()
         self.last_tick = time.monotonic()
+        self.clock = 0.0          # control-loop time, advances by dt (same in live and simulated runs)
         self.osc.on_message(lambda a, v: self.perception.on_osc(self.bb, a, v))
 
     # ---- one control tick (perception + reflex + tactics) ----
     def control_tick(self, dt: float, run_tactics: bool) -> Action:
+        self.clock += dt
         self.perception.update(self.bb, dt)
         p = select_plugin(self.bb, self.plugins)
         if p is not self.plugin:
@@ -54,7 +56,7 @@ class Agent:
             self.bb.push_event(f"game_changed:{p.name}")
         if run_tactics:
             self.action = self.plugin.tick(self.bb, self.intent, self.cfg.tactics_period)
-        override = self.reflex.check(self.bb, self.action)
+        override = self.reflex.check(self.bb, self.action, now=self.clock)
         out = override or self.action
         self.osc.apply(out)
         if isinstance(self.perception, MockPerception):

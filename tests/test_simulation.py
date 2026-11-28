@@ -53,7 +53,11 @@ def test_gets_unstuck_from_wall():
     p = a.perception
     p.players = {}
     p.x, p.y, p.heading = 0, 19.9, 0                  # facing the wall at y=20
-    simulate(a, 8)
+    from vrc_ai.intent import Action
+    for plug in a.plugins:                           # tactics insist on walking straight into the wall
+        plug.tick = lambda bb, intent, dt: Action(forward=1.0)
+    for i in range(int(4 / 0.05)):
+        a.control_tick(0.05, i % 4 == 0)
     assert "stuck" in a.bb.events, "reflex never fired"
     assert p.y < 19.5, "AI stayed pinned against the wall"
 
