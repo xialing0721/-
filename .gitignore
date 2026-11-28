@@ -7,3 +7,4 @@ calibrate_out.png
 selftest_report.txt
 selftest_screen.png
 eval_logs/
+personas/*.facts.json

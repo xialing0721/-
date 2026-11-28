@@ -26,6 +26,8 @@ class Turn:
     filler: str = ""
     ai_question: bool = False
     lang: str = ""                       # language detected in what they said (reply uses the same)
+    raw: str = ""                        # model output before the anti-AI-tone filter
+    length_hint: str = ""                # short / normal / long target sampled for this reply
     wall: str = field(default_factory=lambda: time.strftime("%H:%M:%S"))
 
     def mark(self, what: str) -> None:

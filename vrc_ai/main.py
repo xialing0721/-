@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import time
+from pathlib import Path
 
 from .blackboard import Blackboard
 from .chat import Chat
@@ -67,11 +68,15 @@ class Agent:
         self.reflex = Reflex()
         self.strategist = Strategist(self.llm, cfg.strategy_min_period, cfg.strategy_max_period)
         from .evallog import EvalLog
-        from .persona import HUMAN_PERSONA
+        from .persona import DEFAULT_PERSONA_FILE, SelfFacts, build_persona, load_profile
         self.evallog = EvalLog(cfg.eval_log_dir if cfg.human else None)
-        self.chat = Chat(self.osc, self.llm, (cfg.human_persona or HUMAN_PERSONA) if cfg.human else cfg.persona,
-                         cfg.chat_min_interval, human=cfg.human, evallog=self.evallog,
-                         filler_prob=cfg.filler_prob, filler_delay=cfg.filler_delay)
+        persona, facts = cfg.persona, None
+        if cfg.human:
+            pfile = Path(cfg.persona_file) if cfg.persona_file else DEFAULT_PERSONA_FILE
+            persona = cfg.human_persona or build_persona(load_profile(pfile), cfg.self_name)
+            facts = SelfFacts(pfile.with_suffix(".facts.json") if cfg.eval_log_dir else None)
+        self.chat = Chat(self.osc, self.llm, persona, cfg.chat_min_interval, human=cfg.human, evallog=self.evallog,
+                         filler_prob=cfg.filler_prob, filler_delay=cfg.filler_delay, self_facts=facts)
         self.action = Action.stop()
         self.last_tick = time.monotonic()
         self.clock = 0.0          # control-loop time, advances by dt (same in live and simulated runs)

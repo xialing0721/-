@@ -16,7 +16,8 @@ from collections import deque
 from .deepseek import DeepSeekClient, LLMError
 from .evallog import EvalLog, Turn
 from .osc_io import OscIO
-from .persona import AiAskTracker, humanize, language_instruction, pick_filler, split_sentences
+from .persona import (AiAskTracker, SelfFacts, extract_self_facts, humanize, language_instruction, pick_filler,
+                      pick_length, split_sentences, worth_remembering)
 
 log = logging.getLogger(__name__)
 
@@ -56,7 +57,8 @@ def sanitize(text: str) -> str:
 class Chat:
     def __init__(self, osc: OscIO, llm: DeepSeekClient, persona: str, min_interval: float = 1.6, *,
                  human: bool = False, voice=None, evallog: EvalLog | None = None,
-                 filler_prob: float = 0.35, filler_delay: float = 0.7, rng: random.Random | None = None):
+                 filler_prob: float = 0.35, filler_delay: float = 0.7, rng: random.Random | None = None,
+                 self_facts: SelfFacts | None = None, vary_length: bool = True):
         self.osc, self.llm, self.persona, self.min_interval = osc, llm, persona, min_interval
         self.queue: deque[str] = deque(maxlen=10)
         self.history: deque[dict] = deque(maxlen=20 if human else 16)
@@ -69,6 +71,9 @@ class Chat:
         self.filler_prob, self.filler_delay = filler_prob, filler_delay
         self.rng = rng or random.Random()
         self._busy = False
+        self.self_facts = self_facts if self_facts is not None else SelfFacts(None)
+        self.vary_length = vary_length
+        self._fact_tasks: set[asyncio.Task] = set()
 
     @property
     def use_chatbox(self) -> bool:
@@ -124,28 +129,46 @@ class Chat:
         if admitted_before and not extra:
             extra = f"（你已经向 {speaker} 承认过自己是 AI，之后不要再说自己是真人。）"
         lang_rule = language_instruction(turn.lang)
-        if lang_rule:
-            extra = (extra + "\n" + lang_rule).strip()
+        max_tokens = 80
+        if self.vary_length and not turn.ai_question:
+            hint, max_tokens = pick_length(self.rng)
+            turn.length_hint = {40: "short", 80: "normal", 120: "long"}.get(max_tokens, "")
+        else:
+            hint = ""
+        extra = "\n".join(x for x in (self.self_facts.prompt(), extra, lang_rule, hint) if x)
         msgs = self._messages(speaker, text, context, extra)
+        raw: list[str] = []
         said: list[str] = []
         filler_task = asyncio.create_task(self._maybe_filler(turn, said))
         if self.use_chatbox:
             self.osc.typing(True)
         buf, first = "", True
         self._busy = True
+        short = turn.length_hint == "short"
+        done = False
         try:
-            async for delta in self.llm.chat_stream(msgs, max_tokens=80):
+            async for delta in self.llm.chat_stream(msgs, max_tokens=max_tokens):
                 if not said and not buf:
                     turn.mark("llm_first")
+                raw.append(delta)
                 buf += delta
                 pieces, buf = split_sentences(buf, first)
                 for p in pieces:
                     p = humanize(p)
-                    if p:
-                        first = False
-                        said.append(p)
-                        self.say(p, turn)
-            tail = humanize(buf)
+                    if not p:
+                        continue
+                    first = False
+                    # "short" turns: models ignore length hints, so stop after the first sentence ourselves
+                    if short and (p[-1] in "。！？!?~～…" or len(join_pieces(said + [p])) >= 12):
+                        p = p.rstrip("，,") or p
+                        done = True
+                    said.append(p)
+                    self.say(p, turn)
+                    if done:
+                        break
+                if done:
+                    break
+            tail = "" if done else humanize(buf)
             if tail:
                 said.append(tail)
                 self.say(tail, turn)
@@ -164,12 +187,28 @@ class Chat:
                 self.osc.typing(False)
         ans = join_pieces(said)
         turn.reply = ans
+        turn.raw = "".join(raw)
         self.history.append({"role": "assistant", "content": ans})
+        if ans and worth_remembering(text, ans) and self.llm.available:
+            t = asyncio.create_task(self._remember(text, ans))       # background: never delays the next reply
+            self._fact_tasks.add(t)
+            t.add_done_callback(self._fact_tasks.discard)
         if self.voice is None or not hasattr(self.voice, "finish_turn"):
             self.evallog.write(turn)
         else:
             self.voice.finish_turn(turn, self.evallog)
         return ans
+
+    async def _remember(self, question: str, reply: str) -> None:
+        """Keep what the character just said about itself (age, where it lives, ...) for later consistency."""
+        try:
+            new, today = await extract_self_facts(self.llm, reply, self.self_facts.all, question)
+        except LLMError as e:
+            log.debug("fact extraction failed: %s", e)
+            return
+        added = self.self_facts.add(new, today)
+        if added:
+            log.info("记住了自己的设定：%s", "；".join(added))
 
     async def _maybe_filler(self, turn: Turn, said: list[str]) -> None:
         """If nothing has been said shortly after the other person stopped, sometimes go "嗯…" (pre-synthesised)."""

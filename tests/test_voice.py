@@ -201,8 +201,10 @@ def whisper_zh():
     pytest.importorskip("faster_whisper")
     from vrc_ai.voice.stt import WhisperStt
     try:
-        return WhisperStt("small", language="zh", device="cpu")
-    except Exception as e:
+        stt = WhisperStt("small", language="zh", device="cpu")
+        stt.transcribe(np.random.randn(16000).astype(np.float32) * 0.01)   # MKL allocates on first decode
+        return stt
+    except Exception as e:      # model download / "mkl_malloc" when Windows' commit limit is exhausted
         pytest.skip(f"whisper model unavailable: {e}")
 
 

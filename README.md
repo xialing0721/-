@@ -68,7 +68,7 @@ python -m pytest -q tests
 | `DEEPSEEK_API_KEY` | 空 | 不填则只用本地规则（仍可玩游戏，不能聊天） |
 | `DEEPSEEK_MODEL` | `deepseek-chat` | 也可用 `deepseek-reasoner`（慢，适合非实时规划） |
 | `DEEPSEEK_TIMEOUT` | `8` | 单次请求超时（秒） |
-| `DEEPSEEK_MAX_CALLS_PER_MIN` | `20` | 本地限流 |
+| `DEEPSEEK_MAX_CALLS_PER_MIN` | `40` | 本地限流（拟人模式每轮对话 1–2 次调用，加上战略层） |
 | `VRC_OSC_SEND_PORT` / `VRC_OSC_RECV_PORT` | `9000` / `9001` | VRChat OSC 端口 |
 | `VRC_AI_PERSONA` | 友好 AI | 角色人设 |
 | `VRC_AI_MOCK` | `0` | `1` = 离线模拟 |
@@ -127,12 +127,18 @@ python -m vrc_ai.main --list-audio
 - 关闭：`start.bat --no-human`，或 `.env` 里写 `VRC_AI_HUMAN=0`（回到"我是 AI"人设和开场白）。
 - 拟人模式下有语音时不发聊天框；回复边生成边说；回复慢时偶尔先说"嗯…"；对方停顿后接着说会合并成一句再回答；
   用耳机回环收音时（`loopback:`）AI 说话时也在听，被插话会停下来。
+- 角色设定在 `personas/default.toml`；聊天中随口编的细节（"我养了只猫"）会记下来保持前后一致：
+  长期的存在 `personas/default.facts.json`（下次启动还记得，删掉就重来），"今天刚到这个房间"这类只记到本次结束。
+  每轮回复长短会随机（偶尔只回一句）。
+- 离线评估：`python -m vrc_ai.eval_offline` 用 50 条台词（含追问年龄、问是不是 AI、让写代码、骂人、英日语…）
+  跑一遍真实 DeepSeek 并让 DeepSeek 当裁判打分，报告写到 `docs/persona_eval_report.md`（约 90 次调用，约 0.01 美元）。
 - 每轮对话的识别文本、回复和各环节耗时写在 `eval_logs/<日期>/<时间>.jsonl`（不含音频和密钥），退出时打印延迟汇总。
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `VRC_AI_HUMAN` | `1` | `0` = 关闭拟人模式 |
-| `VRC_AI_HUMAN_PERSONA` | 内置 | 自定义人设提示词 |
+| `VRC_AI_PERSONA_FILE` | `personas/default.toml` | 角色设定（年龄、在哪、作息、爱好、口头禅、不懂的领域…），用记事本改 |
+| `VRC_AI_HUMAN_PERSONA` | 空 | 直接写一整段人设提示词（会覆盖设定文件） |
 | `VRC_FILLER_PROB` / `VRC_FILLER_DELAY` | `0.35` / `0.7` | 回复没出来时说"嗯…"的概率 / 等待秒数 |
 | `VRC_VAD_HANGOVER` | `0.4` | 对方停顿多久算说完（秒） |
 | `VRC_EVAL_LOG_DIR` | `eval_logs` | 对话日志目录，留空 = 不记录 |

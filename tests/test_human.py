@@ -109,7 +109,7 @@ def make_chat(ds, voice, **kw):
 def test_human_reply_is_spoken_clause_by_clause_and_not_typed():
     ds = FakeDeepSeek(reply="哈哈，我刚到。你们在玩啥？")
     voice = FakeVoice()
-    chat, vrc = make_chat(ds, voice, filler_prob=0)
+    chat, vrc = make_chat(ds, voice, filler_prob=0, vary_length=False)
     try:
         ans = asyncio.run(chat.reply("Amy", "你好啊"))
         assert [t for t, _ in voice.said] == ["哈哈，", "我刚到。", "你们在玩啥？"]
@@ -130,8 +130,9 @@ def test_second_ai_question_injects_admit_instruction():
     try:
         asyncio.run(chat.reply("Bob", "你是AI吧"))
         asyncio.run(chat.reply("Bob", "说真的，你是不是AI"))
-        assert AI_ASK_FIRST in ds.requests[0]["messages"][0]["content"]
-        assert AI_ASK_AGAIN in ds.requests[1]["messages"][0]["content"]
+        talk = [r for r in ds.requests if not r.get("response_format")]      # skip fact-extraction calls
+        assert AI_ASK_FIRST in talk[0]["messages"][0]["content"]
+        assert AI_ASK_AGAIN in talk[1]["messages"][0]["content"]
         assert chat.evallog.turns[1].ai_question
     finally:
         ds.close()
@@ -192,8 +193,9 @@ def test_reply_language_follows_speaker():
         zh = Turn("Amy", "你会说中文吗", time.monotonic())
         zh.lang = "zh"
         asyncio.run(chat.reply("Amy", "你会说中文吗", turn=zh))
-        assert language_instruction("en") in ds.requests[0]["messages"][0]["content"]
-        assert language_instruction("zh") in ds.requests[1]["messages"][0]["content"]
+        talk = [r for r in ds.requests if not r.get("response_format")]
+        assert language_instruction("en") in talk[0]["messages"][0]["content"]
+        assert language_instruction("zh") in talk[1]["messages"][0]["content"]
         assert chat.evallog.turns[0].lang == "en"
         assert pick_filler(random.Random(0), "en") in FILLERS_BY_LANG["en"]
         assert humanize("Certainly! As an AI, I can't dance. I hope this helps!") == "I can't dance."
@@ -232,7 +234,7 @@ def test_pause_mid_sentence_merges_and_cancels_half_reply():
             await asyncio.sleep(1.5)
             task.cancel()
         asyncio.run(run())
-        last = ds.requests[-1]["messages"]
+        last = [r for r in ds.requests if not r.get("response_format")][-1]["messages"]
         assert last[-1]["content"] == "Bob: 我再问一次，你到底是不是AI？"
         assert sum(1 for m in last if m["role"] == "user") == 1                # half-sentence removed from history
         assert AI_ASK_AGAIN in last[0]["content"] and voice.interrupted >= 1
@@ -270,12 +272,106 @@ def test_agent_human_mode_has_no_ai_greeting_and_no_chatbox():
         cfg.mock, cfg.human, cfg.strategy_min_period = True, True, 0.1
         voice = FakeVoice()
         agent = Agent(cfg, llm=DeepSeekClient("sk", ds.url, "deepseek-chat", timeout=3), voice=voice)
-        assert agent.chat.voice is voice and agent.chat.persona == HUMAN_PERSONA
+        assert agent.chat.voice is voice and "说话方式" in agent.chat.persona
+        assert "Booth" in agent.chat.persona                     # built from personas/default.toml
         asyncio.run(agent.run(seconds=1.5))
         assert not any("AI" in t for t, _ in voice.said)          # no greeting, strategist line humanized
         assert agent.osc.chat_log == []
     finally:
         ds.close()
+
+
+def test_build_persona_from_profile_uses_self_name():
+    from vrc_ai.persona import STYLE_RULES, build_persona, load_profile
+    prof = load_profile()                                         # personas/default.toml
+    assert prof["age"] and prof["catchphrases"]
+    p = build_persona(prof, self_name="Neko")
+    assert "Neko" in p and prof["age"] in p and "真的假的" in p and p.endswith(STYLE_RULES)
+    assert build_persona({}) == HUMAN_PERSONA                     # no file -> built-in persona
+    assert load_profile("does/not/exist.toml") == {}
+
+
+def test_self_facts_persist_dedupe_and_prompt(tmp_path):
+    from vrc_ai.persona import SelfFacts
+    f = SelfFacts(tmp_path / "x.facts.json", limit=3)
+    assert f.prompt() == ""
+    assert f.add(["我22岁", "我22岁。", "住在江浙"]) == ["我22岁", "住在江浙"]
+    f.add(["养了一只猫", "不吃香菜"])
+    assert f.facts == ["住在江浙", "养了一只猫", "不吃香菜"]       # keeps the newest `limit`
+    again = SelfFacts(tmp_path / "x.facts.json")
+    assert again.facts == f.facts and "不能改口" in again.prompt()
+
+
+def test_today_facts_are_not_persisted_and_ai_facts_dropped(tmp_path):
+    from vrc_ai.persona import SelfFacts
+    f = SelfFacts(tmp_path / "y.facts.json")
+    f.add(["我22岁", "我在做拟人聊天测试", "我是AI"], today=["我刚到这个房间"])
+    assert f.facts == ["我22岁"] and f.today == ["我刚到这个房间"]
+    assert "我刚到这个房间" in f.prompt()
+    assert SelfFacts(tmp_path / "y.facts.json").all == ["我22岁"]          # next session: only long-term
+
+
+def test_short_turn_stops_after_first_sentence():
+    ds = FakeDeepSeek(reply="哈哈对啊。我也经常来这边逛，晚上人还挺多的。")
+    voice = FakeVoice()
+    chat, vrc = make_chat(ds, voice, filler_prob=0)
+    chat.rng = random.Random(0)
+    import vrc_ai.chat as chat_mod
+    orig = chat_mod.pick_length
+    chat_mod.pick_length = lambda rng=None: ("（这次回得很短）", 40)
+    try:
+        ans = asyncio.run(chat.reply("Amy", "这里人多吗"))
+        assert ans == "哈哈对啊。" and chat.evallog.turns[0].length_hint == "short"
+    finally:
+        chat_mod.pick_length = orig
+        ds.close()
+        vrc.close()
+
+
+@pytest.mark.parametrize("text,yes", [
+    ("我今年22了", True), ("我平时晚上才上线", True), ("我住南方", True), ("I'm from Canada", True),
+    ("哈哈真的假的", False), ("你去过那个世界吗", False), ("yeah that's cool", False),
+])
+def test_has_self_claim(text, yes):
+    from vrc_ai.persona import has_self_claim
+    assert has_self_claim(text) is yes
+
+
+def test_length_hints_follow_weights():
+    from vrc_ai.persona import pick_length
+    rng = random.Random(3)
+    tokens = [pick_length(rng)[1] for _ in range(2000)]
+    assert 0.25 < tokens.count(40) / 2000 < 0.35 and 0.10 < tokens.count(120) / 2000 < 0.20
+
+
+def test_ai_tone_hits():
+    from vrc_ai.persona import ai_tone_hits
+    assert ai_tone_hits("作为一个AI，我很高兴为你服务。希望对你有帮助！")
+    assert ai_tone_hits("1. 先去镜子前\n2. 再跳舞")
+    assert ai_tone_hits("Great question! As an AI I can't")
+    assert ai_tone_hits("哈哈真的假的，我也想去") == []
+
+
+def test_self_claim_is_remembered_and_used_next_turn():
+    ds = FakeDeepSeek(reply=lambda b: '{"facts": ["我22岁", "住在江浙那边"]}' if b.get("response_format")
+                      else ("我22啦，住江浙那边" if len(ds.requests) == 1 else "对啊"))
+    chat, vrc = make_chat(ds, FakeVoice(), filler_prob=0)
+    try:
+        async def run():
+            await chat.reply("Amy", "你多大了，住哪")
+            for _ in range(50):                                   # background extraction
+                await asyncio.sleep(0.02)
+                if chat.self_facts.facts:
+                    break
+            await chat.reply("Amy", "你几岁来着")
+        asyncio.run(run())
+        assert chat.self_facts.facts == ["我22岁", "住在江浙那边"]
+        last_sys = [r for r in ds.requests if not r.get("response_format")][-1]["messages"][0]["content"]
+        assert "我22岁" in last_sys and "不能改口" in last_sys
+        assert chat.evallog.turns[0].raw == "我22啦，住江浙那边"
+    finally:
+        ds.close()
+        vrc.close()
 
 
 def test_evallog_writes_jsonl_and_summarizes(tmp_path):

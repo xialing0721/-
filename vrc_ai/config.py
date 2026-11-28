@@ -40,7 +40,7 @@ class Config:
     base_url: str = field(default_factory=lambda: _env("DEEPSEEK_BASE_URL", "https://api.deepseek.com"))
     model: str = field(default_factory=lambda: _env("DEEPSEEK_MODEL", "deepseek-chat"))
     llm_timeout: float = float(_env("DEEPSEEK_TIMEOUT", "8"))
-    llm_max_calls_per_min: int = int(_env("DEEPSEEK_MAX_CALLS_PER_MIN", "20"))
+    llm_max_calls_per_min: int = int(_env("DEEPSEEK_MAX_CALLS_PER_MIN", "40"))
 
     # VRChat OSC
     osc_host: str = _env("VRC_OSC_HOST", "127.0.0.1")
@@ -65,7 +65,8 @@ class Config:
 
     # Human-like conversation (default ON; --no-human / VRC_AI_HUMAN=0 turns it off). See docs/HUMAN_EVAL_PLAN.md.
     human: bool = _env("VRC_AI_HUMAN", "1") != "0"
-    human_persona: str = field(default_factory=lambda: _env("VRC_AI_HUMAN_PERSONA", ""))   # "" = persona.HUMAN_PERSONA
+    human_persona: str = field(default_factory=lambda: _env("VRC_AI_HUMAN_PERSONA", ""))   # raw prompt, overrides the file
+    persona_file: str = _env("VRC_AI_PERSONA_FILE", "")             # "" = personas/default.toml
     filler_prob: float = float(_env("VRC_FILLER_PROB", "0.35"))      # chance of "嗯/啊？" while the reply is cooking
     filler_delay: float = float(_env("VRC_FILLER_DELAY", "0.7"))     # only if nothing was said after this many s
     vad_hangover: float = float(_env("VRC_VAD_HANGOVER", "0.4"))     # silence that ends an utterance (s)
