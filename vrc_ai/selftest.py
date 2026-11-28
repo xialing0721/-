@@ -73,8 +73,9 @@ def step_env() -> None:
     header("1. 环境")
     say(f"  系统 {platform.platform()}，Python {sys.version.split()[0]}")
     missing = []
-    for mod in ["pythonosc", "numpy", "cv2", "mss", "rapidocr_onnxruntime", "sounddevice", "faster_whisper",
-                "edge_tts", "miniaudio"]:
+    mods = ["pythonosc", "numpy", "cv2", "mss", "rapidocr_onnxruntime", "sounddevice", "faster_whisper",
+            "edge_tts", "miniaudio"] + (["pyaudiowpatch"] if os.name == "nt" else [])
+    for mod in mods:
         try:
             __import__(mod)
         except Exception as e:
@@ -174,9 +175,9 @@ def step_audio() -> None:
     cfg = Config()
     cables = [d["name"] for d in devs if "CABLE" in d["name"].upper()]
     say(f"  找到虚拟声卡：{sorted(set(cables)) or '无'}")
-    if not cables:
-        result("audio.cable", "WARN", "没装 VB-CABLE：语音功能需要它（见 README 语音接线）")
-    from .voice.audio_io import Speaker, find_device
+    if not cables and not cfg.speak_device:
+        result("audio.cable", "WARN", "没装 VB-CABLE、也没设置 VRC_SPEAK_DEVICE：AI 说话需要一条虚拟线（见 README 语音接线）")
+    from .voice.audio_io import LOOPBACK_PREFIX, Speaker, find_device, is_loopback
     try:
         find_device(cfg.speak_device or None, "output")
         find_device(cfg.listen_device or None, "input")
@@ -188,8 +189,14 @@ def step_audio() -> None:
     from .voice.tts import make_tts
     try:
         audio, sr = asyncio.run(make_tts(cfg.tts, cfg.tts_voice).synth("你好，我是AI，语音测试。"))
-        Speaker(None).play(audio, sr)
-        ok = confirm("从你的电脑扬声器/耳机听到「你好，我是AI，语音测试」了吗？")
+        # Preview on the headphones the AI listens to (loopback:<name>), else the system default device.
+        preview = cfg.listen_device[len(LOOPBACK_PREFIX):].strip() if is_loopback(cfg.listen_device) else ""
+        try:
+            Speaker(preview or None).play(audio, sr)
+        except ValueError:
+            preview = ""
+            Speaker(None).play(audio, sr)
+        ok = confirm(f"从{preview or '系统默认播放设备'}听到「你好，我是AI，语音测试」了吗？")
         result("audio.tts", "PASS" if ok else "FAIL", f"{cfg.tts} 合成 {len(audio) / sr:.1f}s")
         if ok and cfg.speak_device:
             Speaker(cfg.speak_device).play(audio, sr)
@@ -219,7 +226,9 @@ def step_audio() -> None:
     level = float(np.sqrt(np.mean(audio ** 2)))
     say(f"  录到 {len(audio) / 16000:.1f}s，音量 RMS={level:.4f}")
     if level < 0.002:
-        result("audio.stt", "FAIL", "几乎没有声音：检查 VRChat 的输出设备是否设为 CABLE-B Input")
+        hint = (f"{cfg.listen_device} 上几乎没有声音：确认 VRChat 从这副耳机出声，并且测试时有人在说话"
+                if is_loopback(cfg.listen_device) else "几乎没有声音：检查 VRChat 的输出设备是否设为 CABLE-B Input")
+        result("audio.stt", "FAIL", hint)
         return
     say("  识别中（第一次会下载模型，可能要几分钟）…")
     text = WhisperStt(cfg.stt_model, cfg.stt_lang or None).transcribe(audio)
@@ -234,10 +243,16 @@ def step_vision() -> None:
         from .vision.ocr import RapidOcrBackend
         from .vision.screen import ScreenCapture
         cfg = Config()
+        cap = ScreenCapture(monitor=cfg.capture_monitor)
+        ocr = RapidOcrBackend()
+        ocr.read(cap.grab())                                   # warm-up: model load / GPU init not counted
         t = time.monotonic()
-        img = ScreenCapture(monitor=cfg.capture_monitor).grab()
-        boxes = RapidOcrBackend().read(img)
+        img = cap.grab()
+        boxes = ocr.read(img)
         h, w = img.shape[:2]
+        say(f"  截取：{cap.source}，OCR：{'GPU (DirectML)' if ocr.gpu else 'CPU'}")
+        if cap.window is None and os.name == "nt":
+            say("  ⚠ 没找到 VRChat 窗口，截的是整个屏幕；请先打开 VRChat（不要最小化）")
         ents = nameplates_to_entities(boxes, w, h, NameplateConfig(hfov_deg=cfg.hfov_deg, min_score=0.5,
                                                                     ref_height_px_at_1m=cfg.nameplate_px_at_1m,
                                                                     self_name=cfg.self_name))

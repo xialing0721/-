@@ -11,7 +11,11 @@ from vrc_ai.perception import ScreenPerception
 from vrc_ai.vision import EntityTracker, NameplateConfig, TextBox, nameplates_to_entities
 from vrc_ai.vision.nameplates import bearing_from_x, distance_from_height
 
-FONT = "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"
+import os as _os
+
+FONT = next((p for p in ["/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+                         r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf"]
+             if _os.path.exists(p)), "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc")
 
 
 # ---------- geometry ----------

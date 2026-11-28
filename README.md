@@ -77,7 +77,8 @@ python -m pytest -q tests
 | `VRC_NAMEPLATE_PX_1M` | `60` | 1 米外名牌在 1080p 下的像素高度，用于估算距离 |
 | `VRC_TURN_RATE` | `90` | `LookHorizontal=1` 时每秒转多少度，用于两次识别之间推算方向 |
 | `VRC_SELF_NAME` | 空 | 自己的名字，避免把自己识别成玩家 |
-| `VRC_CAPTURE_MONITOR` | `1` | 截哪块屏幕 |
+| `VRC_CAPTURE_WINDOW` | Windows 上为 `VRChat` | 直接截 VRChat 窗口（被其他窗口挡住也能截，最小化不行）；留空 = 截整块屏幕 |
+| `VRC_CAPTURE_MONITOR` | `1` | 截哪块屏幕（找不到窗口或 `VRC_CAPTURE_WINDOW` 为空时） |
 
 ## 语音接线（Windows）
 
@@ -96,6 +97,10 @@ AI 听:    VRChat 声音输出 ──► "CABLE-B Input" ═══► "CABLE-B O
 ```bash
 python -m vrc_ai.main --list-audio
 ```
+
+只有一条虚拟线时（Windows）：AI 可以直接录耳机正在播放的声音来"听"，不需要 CABLE-B：
+`VRC_LISTEN_DEVICE=loopback:XIBERIA`（`loopback:` 后面写耳机名的一部分，留空 = 默认播放设备；需要 PyAudioWPatch，install.bat 会装）。
+注意它会录到耳机里的所有声音（音乐、其他软件），AI 说话时自动暂停收听。
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|

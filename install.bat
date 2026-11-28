@@ -8,7 +8,14 @@ echo  DeepSeek x VRChat AI - install
 echo ============================================================
 
 set "PY="
-py -3 --version >nul 2>nul && set "PY=py -3"
+rem Prefer 3.12: rapidocr-onnxruntime / faster-whisper have no wheels for 3.13+ yet
+py -3.12 --version >nul 2>nul && set "PY=py -3.12"
+if not defined PY (
+    py -3.11 --version >nul 2>nul && set "PY=py -3.11"
+)
+if not defined PY (
+    py -3 --version >nul 2>nul && set "PY=py -3"
+)
 if not defined PY (
     python --version >nul 2>nul && set "PY=python"
 )
@@ -28,6 +35,9 @@ if not exist ".venv\Scripts\python.exe" (
 )
 ".venv\Scripts\python.exe" -m pip install --upgrade pip || goto :fail
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt -r requirements-vision.txt -r requirements-voice.txt || goto :fail
+rem OCR on the GPU (any DirectX 12 card): ~0.2 s per frame instead of ~2 s. Both packages provide "onnxruntime".
+".venv\Scripts\python.exe" -m pip uninstall -y onnxruntime >nul 2>nul
+".venv\Scripts\python.exe" -m pip install onnxruntime-directml || ".venv\Scripts\python.exe" -m pip install onnxruntime
 
 ".venv\Scripts\python.exe" -m vrc_ai.setup_wizard
 echo.

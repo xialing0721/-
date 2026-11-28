@@ -5,3 +5,4 @@ faster-whisper>=1.0   # speech-to-text; model downloads on first run (small ≈ 
 edge-tts>=6.1         # online Chinese voices (default)
 miniaudio>=1.59       # decode edge-tts mp3
 # pyttsx3             # optional offline TTS using Windows voices (VRC_TTS=pyttsx3)
+PyAudioWPatch>=0.2.12; sys_platform == 'win32'   # VRC_LISTEN_DEVICE=loopback:<headphones> hears VRChat without a 2nd cable

@@ -10,12 +10,33 @@ class OcrBackend(Protocol):
     def read(self, img) -> list[TextBox]: ...
 
 
-class RapidOcrBackend:
-    """rapidocr-onnxruntime: CPU, Chinese + English, models bundled in the wheel."""
+def _has_directml() -> bool:
+    try:
+        import onnxruntime
+        return "DmlExecutionProvider" in onnxruntime.get_available_providers()
+    except Exception:
+        return False
 
-    def __init__(self):
+
+class RapidOcrBackend:
+    """rapidocr-onnxruntime: Chinese + English, models bundled in the wheel.
+    Uses the GPU through DirectML when onnxruntime-directml is installed (Windows: ~0.2 s/frame vs ~2 s on CPU)."""
+
+    def __init__(self, gpu: bool | None = None):
         from rapidocr_onnxruntime import RapidOCR
-        self._ocr = RapidOCR()
+        # Nameplates are upright: skip the 180° classifier. Detect at the frame's own size (the default
+        # upscales the short side to 736 px, which is slow and does not help for 1280-wide frames).
+        kw = dict(use_cls=False, det_limit_type="max", det_limit_side_len=1280)
+        self.gpu = _has_directml() if gpu is None else gpu
+        if self.gpu:
+            kw.update(det_use_dml=True, rec_use_dml=True)
+        try:
+            self._ocr = RapidOCR(**kw)
+        except Exception:
+            if not self.gpu:
+                raise
+            self.gpu = False
+            self._ocr = RapidOCR(use_cls=False, det_limit_type="max", det_limit_side_len=1280)
 
     def read(self, img) -> list[TextBox]:
         result, _ = self._ocr(img)
