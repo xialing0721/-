@@ -29,6 +29,9 @@ class GamePlugin:
     def detect(self, bb: Blackboard) -> bool:
         return False
 
+    def update_state(self, bb: Blackboard) -> None:
+        """Parse bb.screen_text / osc_params into bb.game_state (e.g. "you are IT" banners)."""
+
     def summarize(self, bb: Blackboard) -> dict:
         return {"nearby": [{"name": e.name, "dist": round(e.distance, 1), "dir": round(e.bearing),
                             "tags": sorted(e.tags)} for e in sorted(bb.entities, key=lambda e: e.distance)[:5]],

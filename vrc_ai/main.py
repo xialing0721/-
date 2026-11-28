@@ -24,13 +24,29 @@ from .strategist import Strategist
 log = logging.getLogger("vrc_ai")
 
 
+def make_perception(cfg: Config) -> Perception:
+    if cfg.mock:
+        return MockPerception()
+    if cfg.vision:
+        from .perception import ScreenPerception
+        from .vision import NameplateConfig
+        from .vision.ocr import RapidOcrBackend
+        from .vision.screen import ScreenCapture
+        return ScreenPerception(
+            ScreenCapture(monitor=cfg.capture_monitor), RapidOcrBackend(),
+            NameplateConfig(hfov_deg=cfg.hfov_deg, ref_height_px_at_1m=cfg.nameplate_px_at_1m,
+                            self_name=cfg.self_name),
+            turn_rate_dps=cfg.turn_rate_dps)
+    return Perception()
+
+
 class Agent:
     def __init__(self, cfg: Config, perception: Perception | None = None, osc: OscIO | None = None,
                  llm: DeepSeekClient | None = None):
         self.cfg = cfg
         self.bb = Blackboard()
         self.osc = osc or OscIO(cfg.osc_host, cfg.osc_send_port, cfg.osc_recv_port, mock=cfg.mock)
-        self.perception = perception or (MockPerception() if cfg.mock else Perception())
+        self.perception = perception or make_perception(cfg)
         self.llm = llm or DeepSeekClient(cfg.api_key, cfg.base_url, cfg.model, cfg.llm_timeout,
                                          cfg.llm_max_calls_per_min)
         self.plugins = [P() for P in PLUGINS]
@@ -48,6 +64,8 @@ class Agent:
     def control_tick(self, dt: float, run_tactics: bool) -> Action:
         self.clock += dt
         self.perception.update(self.bb, dt)
+        for plug in self.plugins:
+            plug.update_state(self.bb)
         p = select_plugin(self.bb, self.plugins)
         if p is not self.plugin:
             log.info("game switched: %s -> %s", self.plugin.name, p.name)
@@ -59,8 +77,7 @@ class Agent:
         override = self.reflex.check(self.bb, self.action, now=self.clock)
         out = override or self.action
         self.osc.apply(out)
-        if isinstance(self.perception, MockPerception):
-            self.perception.last_action = out
+        self.perception.last_action = out
         self.last_tick = time.monotonic()
         return out
 
@@ -93,6 +110,8 @@ class Agent:
 
     async def run(self, seconds: float | None = None) -> None:
         await self.osc.start_server()
+        if hasattr(self.perception, "start"):
+            self.perception.start()
         self.chat.say("你好～我是 AI 控制的角色 (DeepSeek)")
         tasks = [asyncio.create_task(c) for c in (
             self.control_loop(), self.strategy_loop(), self.watchdog(),
@@ -105,6 +124,8 @@ class Agent:
         finally:
             for t in tasks:
                 t.cancel()
+            if hasattr(self.perception, "stop"):
+                self.perception.stop()
             self.osc.close()
 
 
@@ -112,11 +133,13 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--seconds", type=float, default=None, help="stop after N seconds")
     ap.add_argument("--mock", action="store_true", help="offline simulation, no VRChat needed")
+    ap.add_argument("--vision", action="store_true", help="read players from the screen (OCR nameplates)")
     ap.add_argument("--tag", action="store_true", help="(mock) start a tag game where player0 is the tagger")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = Config()
     cfg.mock = cfg.mock or args.mock
+    cfg.vision = cfg.vision or args.vision
     agent = Agent(cfg)
     if args.tag:
         agent.bb.game_state.update(tag_active=True, tagger="player0")

@@ -1,6 +1,8 @@
 """Example game: tag (鬼抓人). Fully playable without the LLM."""
 from __future__ import annotations
 
+import re
+
 from ..intent import Action, Intent
 from .base import GamePlugin, go_away, go_towards
 
@@ -16,6 +18,34 @@ class TagGame(GamePlugin):
         "wander": "闲逛",
     }
     default_intent = "wander"
+
+    # HUD banners from tag worlds (extend per world). Group 1 = tagger name where applicable.
+    YOU_ARE_IT = re.compile(r"(you(?:'re| are) it|你是鬼|你成为了鬼)", re.I)
+    TAGGER_IS = re.compile(r"(?:^|\s)([\w\u4e00-\u9fff\-.]{2,24})\s*(?:is it|is the tagger|是鬼|成为了鬼)", re.I)
+    NOT_IT = re.compile(r"(you(?:'re| are) safe|not it|你不是鬼|逃跑)", re.I)
+    GAME_ON = re.compile(r"(tag|鬼抓人|捉迷藏)", re.I)
+
+    def update_state(self, bb) -> None:
+        text = bb.screen_text
+        if not text:
+            return
+        gs = bb.game_state
+        if self.GAME_ON.search(text):
+            gs["tag_active"] = True
+        if self.YOU_ARE_IT.search(text):
+            if not gs.get("i_am_tagger"):
+                bb.push_event("became_tagger")
+            gs["i_am_tagger"], gs["tag_active"] = True, True
+            gs.pop("tagger", None)
+            return
+        m = self.TAGGER_IS.search(text)
+        if m and m.group(1).lower() != "you":
+            if gs.get("tagger") != m.group(1):
+                bb.push_event(f"tagger_is:{m.group(1)}")
+            gs["tagger"], gs["i_am_tagger"], gs["tag_active"] = m.group(1), False, True
+        elif self.NOT_IT.search(text) and gs.get("i_am_tagger"):
+            gs["i_am_tagger"] = False
+            bb.push_event("no_longer_tagger")
 
     def detect(self, bb) -> bool:
         return bool(bb.game_state.get("tag_active")) or "tag" in bb.world.lower() or "鬼抓人" in bb.world

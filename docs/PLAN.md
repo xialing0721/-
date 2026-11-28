@@ -157,6 +157,9 @@ class GamePlugin:
 | P1 DeepSeek 对话（2–3 天） | DeepSeek 客户端、对话记忆、聊天框分段输出 | 在聊天框和 AI 文字对话 |
 | P2 独立游戏逻辑（3–5 天） | Blackboard、三层决策、插件框架、IdleWander | 断网时也能自主漫步、防卡死 |
 | P3 感知（1 周） | 屏幕截图 + OCR/YOLO、STT 语音输入、TTS 语音输出 | 能"看到"附近玩家、听懂语音 |
+
+> **进度**：P0–P2 已完成；P3 视觉部分已完成（名牌 OCR → 方向/距离 → 平滑跟踪 + 转向推算，鬼抓人提示文字识别，校准工具），
+> 语音输入/输出待做。
 | P4 具体游戏（每个 2–5 天） | TagGame 等插件 + 针对性视觉识别 | 能在指定世界完整玩一局 |
 | P5 优化 | 延迟、成本、日志回放、提示词调优 | 平均决策延迟 <2s，每小时费用可控 |
 
@@ -175,7 +178,8 @@ vrc_ai/
   reflex.py          反射层（防卡死）
   strategist.py      战略层（调用 DeepSeek，失败回落）
   chat.py            对话层（聊天框队列、144 字分段、速率限制）
-  perception.py      感知层接口（含模拟实现，屏幕/语音为可插拔）
+  perception.py      感知层：OSC 回传、模拟世界 MockPerception、屏幕视觉 ScreenPerception
+  vision/            名牌 OCR（nameplates.py）、跟踪（tracker.py）、截屏、OCR 后端、校准工具
   games/
     base.py          GamePlugin 基类
     idle_wander.py   默认漫步/社交

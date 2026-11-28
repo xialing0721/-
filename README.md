@@ -25,6 +25,13 @@ export DEEPSEEK_API_KEY=sk-xxxx
 python -m vrc_ai.main
 ```
 
+开启视觉（读取屏幕上的玩家名牌，判断玩家方向和距离）：
+
+```bash
+pip install -r requirements-vision.txt
+python -m vrc_ai.main --vision
+```
+
 运行测试：
 
 ```bash
@@ -42,6 +49,29 @@ python -m pytest -q tests
 | `VRC_OSC_SEND_PORT` / `VRC_OSC_RECV_PORT` | `9000` / `9001` | VRChat OSC 端口 |
 | `VRC_AI_PERSONA` | 友好 AI | 角色人设 |
 | `VRC_AI_MOCK` | `0` | `1` = 离线模拟 |
+| `VRC_AI_VISION` | `0` | `1` = 开启屏幕视觉（同 `--vision`） |
+| `VRC_HFOV` | `90` | 画面水平视角（度），用于把名牌横坐标换算成方向 |
+| `VRC_NAMEPLATE_PX_1M` | `60` | 1 米外名牌在 1080p 下的像素高度，用于估算距离 |
+| `VRC_TURN_RATE` | `90` | `LookHorizontal=1` 时每秒转多少度，用于两次识别之间推算方向 |
+| `VRC_SELF_NAME` | 空 | 自己的名字，避免把自己识别成玩家 |
+| `VRC_CAPTURE_MONITOR` | `1` | 截哪块屏幕 |
+
+## 视觉校准
+
+在开着 VRChat 的电脑上运行：
+
+```bash
+python -m vrc_ai.vision.calibrate
+```
+
+会打印识别到的每个名牌（方向、距离），并输出 `calibrate_out.png`（绿框 = 当作玩家，红框 = 忽略）。
+
+1. 和朋友站在相距 1 米处运行一次，把打印出的名牌高度 `h` 填进 `VRC_NAMEPLATE_PX_1M`。
+2. 让朋友站在屏幕最左/最右边缘，看方向是否接近 ±HFOV/2，不准就调整 `VRC_HFOV`。
+3. 发送 `LookHorizontal=1` 一秒，看转了多少度，填进 `VRC_TURN_RATE`。
+
+鬼抓人世界的提示文字（如 "You are IT"、"XXX 是鬼"）会被自动识别，规则在 `vrc_ai/games/tag_game.py` 里，
+不同世界的文字不一样，可按需添加。
 
 ## 添加新游戏
 
@@ -50,7 +80,8 @@ python -m pytest -q tests
 
 ## 注意
 
-- 真实环境下视觉（识别玩家位置）需要接入屏幕识别模块，`Perception.update` 目前是空实现，见方案第 2/6 节。
+- 不开 `--vision` 时，真实环境中 AI 看不到玩家，只会漫步和聊天。
+- 视觉依赖名牌可见：名牌被遮挡、关闭名牌显示、或者玩家在背后时识别不到。
 - 防卡死依赖 Avatar 回传 `VelocityX/VelocityZ`；收不到时自动关闭该功能。
 - Kill switch：在 Avatar 上添加 bool 参数 `AI_Enabled`，关掉即停止所有输入。
 - 请在简介/聊天框中注明这是 AI 控制的角色，并遵守 VRChat 服务条款。

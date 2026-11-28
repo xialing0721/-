@@ -36,5 +36,13 @@ class Config:
         "你是一个在 VRChat 里玩耍的友好 AI 角色，说话简短活泼，会主动告诉别人自己是 AI。",
     ))
 
+    # Vision (screen OCR). Calibrate hfov/turn rate/nameplate size for your setup, see README.
+    vision: bool = _env("VRC_AI_VISION", "0") == "1"
+    hfov_deg: float = float(_env("VRC_HFOV", "90"))
+    turn_rate_dps: float = float(_env("VRC_TURN_RATE", "90"))
+    nameplate_px_at_1m: float = float(_env("VRC_NAMEPLATE_PX_1M", "60"))
+    self_name: str = _env("VRC_SELF_NAME", "")
+    capture_monitor: int = int(_env("VRC_CAPTURE_MONITOR", "1"))
+
     # Use fake OSC / perception (no VRChat needed)
     mock: bool = _env("VRC_AI_MOCK", "0") == "1"
