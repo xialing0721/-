@@ -155,7 +155,7 @@ async def extract_self_facts(llm, reply: str, known: list[str], question: str = 
     msgs = [{"role": "system", "content": FACT_EXTRACT_PROMPT},
             {"role": "user", "content": f"已经记住的：{'；'.join(known[-25:]) or '无'}\n"
                                         f"别人问：{question or '（无）'}\n我答：{reply}"}]
-    data = await llm.chat_json(msgs, max_tokens=200, temperature=0.2)
+    data = await llm.chat_json(msgs, max_tokens=200, temperature=0.2, priority="low")
     pick = lambda k: [f for f in data.get(k) or [] if isinstance(f, str)] if isinstance(data, dict) and \
         isinstance(data.get(k), list) else []
     return pick("facts"), pick("today")

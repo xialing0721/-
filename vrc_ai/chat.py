@@ -177,9 +177,10 @@ class Chat:
             raise
         except LLMError as e:
             log.warning("chat failed: %s", e)
-            if not said:
-                said.append("啊等下，我这卡了")
-                self.say(said[0], turn)
+            line = self._lag_line() if not said else ""
+            if line:
+                said.append(line)
+                self.say(line, turn)
         finally:
             self._busy = False
             filler_task.cancel()
@@ -198,6 +199,22 @@ class Chat:
         else:
             self.voice.finish_turn(turn, self.evallog)
         return ans
+
+    LAG_LINES = ["啊等下，我这卡了", "诶刚才卡了一下", "等等我网不太好", "啊？刚没听清"]
+    LAG_GAP = 30.0          # s between two "I'm lagging" lines; otherwise just stay quiet like a person would
+
+    def _lag_line(self) -> str:
+        """What to say when DeepSeek fails: once in a while a short "lag" excuse, never the same one twice."""
+        now = time.monotonic()
+        if now - self._last_lag < self.LAG_GAP:
+            return ""
+        self._last_lag = now
+        choices = [x for x in self.LAG_LINES if x != self._last_lag_line] or self.LAG_LINES
+        self._last_lag_line = self.rng.choice(choices)
+        return self._last_lag_line
+
+    _last_lag = -1e9
+    _last_lag_line = ""
 
     async def _remember(self, question: str, reply: str) -> None:
         """Keep what the character just said about itself (age, where it lives, ...) for later consistency."""

@@ -29,11 +29,24 @@ class DeepSeekClient:
     def available(self) -> bool:
         return bool(self.api_key)
 
-    def _rate_ok(self) -> bool:
+    LOW_SHARE = 0.6     # background calls (game strategy, fact memory) may use at most this share of the budget
+
+    def _rate_ok(self, priority: str = "high") -> bool:
+        """Local per-minute budget. "low" calls stop at LOW_SHARE so a busy room never starves the conversation."""
         now = time.monotonic()
         while self._calls and now - self._calls[0] > 60:
             self._calls.popleft()
-        return len(self._calls) < self.max_calls_per_min
+        cap = self.max_calls_per_min if priority == "high" else int(self.max_calls_per_min * self.LOW_SHARE)
+        return len(self._calls) < cap
+
+    async def _acquire(self, priority: str) -> None:
+        """Take a slot; a conversation reply waits up to 1.5 s for one instead of failing outright."""
+        deadline = time.monotonic() + (1.5 if priority == "high" else 0.0)
+        while not self._rate_ok(priority):
+            if time.monotonic() >= deadline:
+                raise LLMError(f"rate limited (local, {priority} priority)")
+            await asyncio.sleep(0.1)
+        self._calls.append(time.monotonic())
 
     def _post(self, payload: dict) -> dict:
         req = urllib.request.Request(
@@ -45,12 +58,10 @@ class DeepSeekClient:
             return json.loads(r.read())
 
     async def chat(self, messages: list[dict], *, json_mode: bool = False,
-                   temperature: float = 0.7, max_tokens: int = 300) -> str:
+                   temperature: float = 0.7, max_tokens: int = 300, priority: str = "high") -> str:
         if not self.available:
             raise LLMError("DEEPSEEK_API_KEY not set")
-        if not self._rate_ok():
-            raise LLMError("rate limited (local)")
-        self._calls.append(time.monotonic())
+        await self._acquire(priority)
         payload = {"model": self.model, "messages": messages,
                    "temperature": temperature, "max_tokens": max_tokens}
         if json_mode:
@@ -74,13 +85,12 @@ class DeepSeekClient:
         self.stats["cache_hit_tokens"] += u.get("prompt_cache_hit_tokens", 0)
         return content
 
-    async def chat_stream(self, messages: list[dict], *, temperature: float = 0.8, max_tokens: int = 120):
+    async def chat_stream(self, messages: list[dict], *, temperature: float = 0.8, max_tokens: int = 120,
+                          priority: str = "high"):
         """Async generator of text deltas (server-sent events). Lets speech start on the first clause."""
         if not self.available:
             raise LLMError("DEEPSEEK_API_KEY not set")
-        if not self._rate_ok():
-            raise LLMError("rate limited (local)")
-        self._calls.append(time.monotonic())
+        await self._acquire(priority)
         self.stats["calls"] += 1
         payload = {"model": self.model, "messages": messages, "temperature": temperature,
                    "max_tokens": max_tokens, "stream": True}

@@ -30,7 +30,12 @@ class Strategist:
     def should_think(self, bb: Blackboard, current: Intent, now: float) -> bool:
         if self._busy or now - self._last < self.min_period:
             return False
-        return bool(bb.events) or current.args.get("_done") or now - self._last > self.max_period
+        # Someone talking is the conversation layer's job: "heard_voice" alone does not trigger a (costly) re-plan,
+        # it is still passed along as context the next time we think for another reason.
+        triggers = [e for e in bb.events if e not in self.PASSIVE_EVENTS]
+        return bool(triggers) or current.args.get("_done") or now - self._last > self.max_period
+
+    PASSIVE_EVENTS = frozenset({"heard_voice"})
 
     async def think(self, bb: Blackboard, plugin: GamePlugin, current: Intent) -> Intent:
         self._busy, self._last = True, time.monotonic()
@@ -44,7 +49,7 @@ class Strategist:
                                "current_intent": current.name}, ensure_ascii=False)
             data = await self.llm.chat_json([{"role": "system", "content": sys},
                                              {"role": "user", "content": user}],
-                                            temperature=0.4, max_tokens=150)
+                                            temperature=0.4, max_tokens=150, priority="low")
             intent = parse_intent(data, plugin.intents, plugin.default_intent)
             log.info("LLM intent: %s %s (%s)", intent.name, intent.args, intent.reason)
             return intent

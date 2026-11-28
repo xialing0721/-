@@ -374,6 +374,87 @@ def test_self_claim_is_remembered_and_used_next_turn():
         vrc.close()
 
 
+def test_low_priority_calls_cannot_starve_the_conversation():
+    ds = FakeDeepSeek(reply="{}")
+    try:
+        async def run():
+            llm = DeepSeekClient("sk", ds.url, "m", timeout=3, max_calls_per_min=10)
+            for _ in range(6):                                            # 60 % of 10
+                await llm.chat_json([{"role": "user", "content": "x"}], priority="low")
+            with pytest.raises(LLMError, match="low"):
+                await llm.chat_json([{"role": "user", "content": "x"}], priority="low")
+            for _ in range(4):                                            # conversation still has 4 slots
+                await llm.chat([{"role": "user", "content": "x"}])
+            t = time.monotonic()
+            with pytest.raises(LLMError, match="high"):
+                await llm.chat([{"role": "user", "content": "x"}])
+            assert time.monotonic() - t >= 1.4                            # waited for a slot first
+        asyncio.run(run())
+    finally:
+        ds.close()
+
+
+def test_speech_alone_does_not_trigger_strategist():
+    from vrc_ai.intent import Intent
+    from vrc_ai.strategist import Strategist
+    s = Strategist(DeepSeekClient("", "http://x", "m"), 2.0, 10.0)
+    now = time.monotonic()
+    s._last = now                                       # just thought
+    bb = Blackboard()
+    bb.push_event("heard_voice")
+    assert not s.should_think(bb, Intent("wander"), now=now + 5)
+    bb.push_event("became_tagger")
+    assert s.should_think(bb, Intent("wander"), now=now + 5)
+
+
+def test_lag_excuse_is_not_repeated():
+    ds = FakeDeepSeek(reply="x", status=500)
+    voice = FakeVoice()
+    chat, vrc = make_chat(ds, voice, filler_prob=0)
+    try:
+        async def run():
+            for q in ("在吗", "喂", "听得到吗"):
+                await chat.reply("Amy", q)
+        asyncio.run(run())
+        assert len(voice.said) == 1 and voice.said[0][0] in chat.LAG_LINES
+    finally:
+        ds.close()
+        vrc.close()
+
+
+def test_busy_room_keeps_conversation_within_budget():
+    """Repro of the 13:39 log: many short utterances in a few seconds used to burn the 20/min budget
+    (strategist re-planned on every heard_voice) and every later reply became "啊等下，我这卡了"."""
+    from vrc_ai.config import Config
+    from vrc_ai.main import Agent
+    ds = FakeDeepSeek(reply=lambda b: '{"intent": "wander", "reason": "x"}' if b.get("response_format") else "嗯嗯")
+    try:
+        cfg = Config()
+        cfg.mock, cfg.human = True, True
+        voice = FakeVoice()
+        # budget scaled down (12/min over ~11 s) so the old behaviour runs out just like 20/min did in the room
+        agent = Agent(cfg, llm=DeepSeekClient("sk", ds.url, "deepseek-chat", timeout=3, max_calls_per_min=12),
+                      voice=voice)
+        agent.chat.merge_window = 0                       # every fragment gets its own reply (worst case)
+
+        async def run():
+            task = asyncio.create_task(agent.run(seconds=11))
+            for i in range(14):                           # a fragment every ~0.7 s, like a busy room
+                await asyncio.sleep(0.7)
+                agent.bb.heard.append((f"P{i % 3}", f"第{i}句话"))
+                agent.bb.push_event("heard_voice")
+            await task
+        asyncio.run(run())
+        talk = [r for r in ds.requests if not r.get("response_format")]
+        plans = [r for r in ds.requests if r.get("response_format")]
+        lags = [t for t, _ in voice.said if t in agent.chat.LAG_LINES]
+        assert len(lags) <= 1, voice.said
+        # old behaviour: 4 re-plans ate the budget and only 8 of 14 lines got an answer; now 1 plan, 11 answers
+        assert len(plans) <= 2 and len(talk) >= 10
+    finally:
+        ds.close()
+
+
 def test_evallog_writes_jsonl_and_summarizes(tmp_path):
     log = EvalLog(tmp_path)
     for lat in (0.8, 1.2, 1.0):
