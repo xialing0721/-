@@ -61,18 +61,18 @@ class LoopbackStream:
     """Records what an output device plays (WASAPI loopback via PyAudioWPatch); yields 16 kHz mono frames.
     Lets the AI hear VRChat through the user's own headphones without a second virtual cable."""
 
+    loopback = True         # the AI's own voice goes to VRChat's mic, not these headphones: can listen while talking
+
     def __init__(self, device: str, frame: int = 480, sr: int = 16000):
-        import pyaudiowpatch as pa
         self.sr, self.frame = sr, frame
         self.q: queue.Queue[np.ndarray] = queue.Queue(maxsize=500)
         info = find_loopback(device)
         self.src_sr = int(info["defaultSampleRate"])
         self.ch = int(info["maxInputChannels"]) or 2
         self._buf = np.zeros(0, np.float32)
-        self._pa = pa.PyAudio()
-        self.stream = self._pa.open(format=pa.paFloat32, channels=self.ch, rate=self.src_sr, input=True,
-                                    input_device_index=int(info["index"]), frames_per_buffer=1024,
-                                    stream_callback=self._cb, start=False)
+        self._index = int(info["index"])
+        self._pa = None
+        self.stream = None          # opened in start(): WASAPI wants open + start on the same (listening) thread
 
     def _cb(self, data, n, _time, _status):
         import pyaudiowpatch as pa
@@ -85,12 +85,20 @@ class LoopbackStream:
         return None, pa.paContinue
 
     def start(self) -> None:
-        self.stream.start_stream()
+        import pyaudiowpatch as pa
+        self._pa = pa.PyAudio()
+        self.stream = self._pa.open(format=pa.paFloat32, channels=self.ch, rate=self.src_sr, input=True,
+                                    input_device_index=self._index, frames_per_buffer=1024,
+                                    stream_callback=self._cb)
 
     def stop(self) -> None:
-        self.stream.stop_stream()
-        self.stream.close()
-        self._pa.terminate()
+        if self.stream is not None:
+            self.stream.stop_stream()
+            self.stream.close()
+            self.stream = None
+        if self._pa is not None:
+            self._pa.terminate()
+            self._pa = None
 
     def frames(self, timeout: float = 0.5) -> Iterator[np.ndarray | None]:
         while True:
@@ -158,3 +166,8 @@ class Speaker:
     def play(self, audio: np.ndarray, sr: int) -> None:
         import sounddevice as sd
         sd.play(audio, sr, device=self.device, blocking=True)
+
+    def stop(self) -> None:
+        """Cut the current sentence short (called from another thread when someone talks over us)."""
+        import sounddevice as sd
+        sd.stop()

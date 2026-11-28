@@ -38,6 +38,8 @@ if not exist ".venv\Scripts\python.exe" (
 rem OCR on the GPU (any DirectX 12 card): ~0.2 s per frame instead of ~2 s. Both packages provide "onnxruntime".
 ".venv\Scripts\python.exe" -m pip uninstall -y onnxruntime >nul 2>nul
 ".venv\Scripts\python.exe" -m pip install onnxruntime-directml || ".venv\Scripts\python.exe" -m pip install onnxruntime
+rem NVIDIA GPU: CUDA 12 libraries for Whisper on the GPU (~0.2 s per sentence instead of ~3 s on CPU, ~1 GB download)
+where nvidia-smi >nul 2>nul && ".venv\Scripts\python.exe" -m pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
 
 ".venv\Scripts\python.exe" -m vrc_ai.setup_wizard
 echo.

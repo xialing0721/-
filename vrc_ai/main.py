@@ -47,7 +47,9 @@ def make_voice(cfg: Config, bb: Blackboard):
     from .voice.tts import make_tts
     from .voice.voice_io import VoiceIO
     return VoiceIO(MicStream(cfg.listen_device or None), WhisperStt(cfg.stt_model, cfg.stt_lang or None),
-                   make_tts(cfg.tts, cfg.tts_voice), Speaker(cfg.speak_device or None), bb)
+                   make_tts(cfg.tts, cfg.tts_voice), Speaker(cfg.speak_device or None), bb,
+                   hangover=cfg.vad_hangover if cfg.human else 0.6, human=cfg.human,
+                   max_queue=8 if cfg.human else 3)
 
 
 class Agent:
@@ -64,7 +66,12 @@ class Agent:
         self.intent: Intent = self.plugin.fallback_intent(self.bb)
         self.reflex = Reflex()
         self.strategist = Strategist(self.llm, cfg.strategy_min_period, cfg.strategy_max_period)
-        self.chat = Chat(self.osc, self.llm, cfg.persona, cfg.chat_min_interval)
+        from .evallog import EvalLog
+        from .persona import HUMAN_PERSONA
+        self.evallog = EvalLog(cfg.eval_log_dir if cfg.human else None)
+        self.chat = Chat(self.osc, self.llm, (cfg.human_persona or HUMAN_PERSONA) if cfg.human else cfg.persona,
+                         cfg.chat_min_interval, human=cfg.human, evallog=self.evallog,
+                         filler_prob=cfg.filler_prob, filler_delay=cfg.filler_delay)
         self.action = Action.stop()
         self.last_tick = time.monotonic()
         self.clock = 0.0          # control-loop time, advances by dt (same in live and simulated runs)
@@ -77,6 +84,8 @@ class Agent:
         self.voice = voice if voice is not None else (make_voice(cfg, self.bb) if cfg.voice else None)
         if self.voice:
             self.chat.on_say.append(self.voice.say)
+            if cfg.human:
+                self.chat.voice = self.voice
 
     def _make_body(self):
         from .vr_body import VRBody
@@ -142,7 +151,12 @@ class Agent:
                     log.info("intent: %s -> %s %s [%s]", self.intent.name, new.name, new.args, new.source)
                 self.intent = new
                 if new.say:
-                    self.chat.say(new.say)
+                    if self.cfg.human:
+                        from .persona import humanize
+                        if not self.chat._busy and humanize(new.say):
+                            self.chat.say(humanize(new.say))
+                    else:
+                        self.chat.say(new.say)
                 if new.gesture:
                     self._pending_gesture = new.gesture
             await asyncio.sleep(0.25)
@@ -174,7 +188,8 @@ class Agent:
             coros.append(self.voice.run())
         tasks = [asyncio.create_task(c) for c in coros]
         await asyncio.sleep(0)                       # let voice set up its queue before the greeting
-        self.chat.say("你好～我是 AI 控制的角色 (DeepSeek)")
+        if not self.cfg.human:
+            self.chat.say("你好～我是 AI 控制的角色 (DeepSeek)")
         try:
             if seconds:
                 await asyncio.sleep(seconds)
@@ -192,6 +207,8 @@ class Agent:
             if hasattr(self.perception, "stop"):
                 self.perception.stop()
             self.osc.close()
+            if self.cfg.human and self.evallog.turns:
+                log.info("对话延迟：%s（日志 %s）", self.evallog.summary(), self.evallog.path)
 
 
 def main() -> None:
@@ -201,6 +218,7 @@ def main() -> None:
     ap.add_argument("--vision", action="store_true", help="read players from the screen (OCR nameplates)")
     ap.add_argument("--voice", action="store_true", help="listen (Whisper) and speak (TTS) via audio devices")
     ap.add_argument("--vr-body", action="store_true", help="drive a full VR body through the AnyaDance driver")
+    ap.add_argument("--no-human", action="store_true", help="turn off the human-like persona (say it is an AI)")
     ap.add_argument("--list-audio", action="store_true", help="print audio devices and exit")
     ap.add_argument("--tag", action="store_true", help="(mock) start a tag game where player0 is the tagger")
     args = ap.parse_args()
@@ -210,6 +228,10 @@ def main() -> None:
     cfg.vision = cfg.vision or args.vision
     cfg.voice = cfg.voice or args.voice
     cfg.vr_body = cfg.vr_body or args.vr_body
+    cfg.human = cfg.human and not args.no_human
+    if cfg.human:
+        log.warning("拟人模式已开启：角色不会主动说自己是 AI（被认真问两次会承认）。"
+                    "请口头告诉在场的人这是 AI；关闭用 --no-human 或 .env 里 VRC_AI_HUMAN=0")
     if args.list_audio:
         import sounddevice as sd
         print(sd.query_devices())

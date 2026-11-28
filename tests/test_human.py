@@ -1,0 +1,250 @@
+"""Human-like conversation mode (persona.py, streamed Chat, fillers, eval log)."""
+import asyncio
+import json
+import random
+import time
+
+import pytest
+from test_integration import FakeDeepSeek, FakeVRChat, free_port
+
+from vrc_ai.blackboard import Blackboard
+from vrc_ai.chat import Chat
+from vrc_ai.deepseek import DeepSeekClient, LLMError
+from vrc_ai.evallog import EvalLog, Turn, summarize_file
+from vrc_ai.osc_io import OscIO
+from vrc_ai.persona import (AI_ASK_AGAIN, AI_ASK_FIRST, HUMAN_PERSONA, AiAskTracker, humanize, is_ai_question,
+                            split_sentences)
+
+
+@pytest.mark.parametrize("text,yes", [
+    ("你是不是AI啊", True), ("你是机器人吧", True), ("你其实是 ChatGPT 吧", True), ("AI吗？", True),
+    ("你是真人吗", False), ("真人吗", True), ("are you a bot?", True), ("Are you human", True),
+    ("我喜欢AI绘画", False), ("今天天气不错", False), ("你玩过这个世界吗", False),
+])
+def test_ai_question_detection(text, yes):
+    if text == "你是真人吗":          # "真人吗" pattern: matched via the 真人 rule
+        yes = True
+    assert is_ai_question(text) is yes
+
+
+def test_ai_ask_tracker_admits_on_second_ask_per_speaker():
+    t = AiAskTracker()
+    assert t.instruction("Bob", "今天去哪玩") == ""
+    assert t.instruction("Bob", "你是AI吧") == AI_ASK_FIRST
+    assert t.instruction("Amy", "你是不是机器人") == AI_ASK_FIRST       # counted per person
+    assert t.instruction("Bob", "说真的你是不是AI") == AI_ASK_AGAIN
+
+
+@pytest.mark.parametrize("raw,clean", [
+    ("当然！我觉得挺好玩的。希望对你有帮助！", "我觉得挺好玩的。"),
+    ("作为一个AI，我没有感情。", "我没有感情。"),
+    ("“哈哈真的假的”", "哈哈真的假的"),
+    ("（笑）还行吧😂", "还行吧"),
+    ("1. 去镜子前\n2. 跳舞", "去镜子前 跳舞"),
+])
+def test_humanize_strips_assistant_tone(raw, clean):
+    assert humanize(raw) == clean
+
+
+def test_split_sentences_first_piece_can_end_at_comma():
+    pieces, rest = split_sentences("哈哈，我刚才也在那边。你呢", first=True)
+    assert pieces == ["哈哈，", "我刚才也在那边。"] and rest == "你呢"
+    pieces, rest = split_sentences("嗯，然后呢", first=False)        # later pieces wait for a full stop
+    assert pieces == [] and rest == "嗯，然后呢"
+    pieces, rest = split_sentences("诶你好啊 刚上线就看到你", first=True)   # space used as a pause
+    assert pieces == ["诶你好啊"] and rest == "刚上线就看到你"
+    pieces, rest = split_sentences("I like VR chat a lot", first=True)  # English spaces are not pauses
+    assert pieces == []
+
+
+def test_chat_stream_yields_deltas():
+    ds = FakeDeepSeek(reply="你好呀朋友")
+    try:
+        async def run():
+            llm = DeepSeekClient("sk", ds.url, "m", timeout=3)
+            return [d async for d in llm.chat_stream([{"role": "user", "content": "hi"}])]
+        parts = asyncio.run(run())
+        assert "".join(parts) == "你好呀朋友" and len(parts) == 3
+        assert ds.requests[0]["stream"] is True
+    finally:
+        ds.close()
+
+
+class FakeVoice:
+    def __init__(self, can_filler=True):
+        self.said: list[tuple[str, float]] = []
+        self.fillers: list[str] = []
+        self.can_filler = can_filler
+        self.logged = []
+
+    def say(self, text, turn=None):
+        self.said.append((text, time.monotonic()))
+        if turn:
+            turn.mark("audio_first")
+
+    def say_filler(self, text, turn=None):
+        if self.can_filler and not self.said:
+            self.fillers.append(text)
+            return True
+        return False
+
+    def finish_turn(self, turn, evallog):
+        evallog.write(turn)
+
+    async def run(self):
+        await asyncio.Event().wait()
+
+    def stop(self):
+        pass
+
+
+def make_chat(ds, voice, **kw):
+    vrc = FakeVRChat()
+    osc = OscIO("127.0.0.1", vrc.port, free_port())
+    chat = Chat(osc, DeepSeekClient("sk", ds.url, "m", timeout=3), HUMAN_PERSONA, human=True, voice=voice,
+                rng=random.Random(1), **kw)
+    return chat, vrc
+
+
+def test_human_reply_is_spoken_clause_by_clause_and_not_typed():
+    ds = FakeDeepSeek(reply="哈哈，我刚到。你们在玩啥？")
+    voice = FakeVoice()
+    chat, vrc = make_chat(ds, voice, filler_prob=0)
+    try:
+        ans = asyncio.run(chat.reply("Amy", "你好啊"))
+        assert [t for t, _ in voice.said] == ["哈哈，", "我刚到。", "你们在玩啥？"]
+        assert ans == "哈哈，我刚到。你们在玩啥？"
+        assert not chat.queue and not [m for m in vrc.msgs if m[0].startswith("/chatbox")]   # nothing typed
+        sys = ds.requests[0]["messages"][0]["content"]
+        assert "口语" in sys and "AI" not in sys.split("不编造")[0][:20]
+        turn = chat.evallog.turns[0]
+        assert turn.reply == ans and turn.llm_first is not None and turn.audio_first is not None
+    finally:
+        ds.close()
+        vrc.close()
+
+
+def test_second_ai_question_injects_admit_instruction():
+    ds = FakeDeepSeek(reply="你猜")
+    chat, vrc = make_chat(ds, FakeVoice(), filler_prob=0)
+    try:
+        asyncio.run(chat.reply("Bob", "你是AI吧"))
+        asyncio.run(chat.reply("Bob", "说真的，你是不是AI"))
+        assert AI_ASK_FIRST in ds.requests[0]["messages"][0]["content"]
+        assert AI_ASK_AGAIN in ds.requests[1]["messages"][0]["content"]
+        assert chat.evallog.turns[1].ai_question
+    finally:
+        ds.close()
+        vrc.close()
+
+
+def test_filler_when_reply_is_slow():
+    ds = FakeDeepSeek(reply="对啊我也觉得", delay=0.6)
+    voice = FakeVoice()
+    chat, vrc = make_chat(ds, voice, filler_prob=1.0, filler_delay=0.2)
+    try:
+        asyncio.run(chat.reply("Amy", "这里好漂亮"))
+        assert len(voice.fillers) == 1 and chat.evallog.turns[0].filler == voice.fillers[0]
+    finally:
+        ds.close()
+        vrc.close()
+
+
+def test_llm_failure_sounds_like_lag_not_silence():
+    ds = FakeDeepSeek(reply="x", status=500)
+    voice = FakeVoice()
+    chat, vrc = make_chat(ds, voice, filler_prob=0)
+    try:
+        asyncio.run(chat.reply("Amy", "在吗"))
+        assert voice.said and "卡" in voice.said[0][0]
+    finally:
+        ds.close()
+        vrc.close()
+
+
+def test_follow_up_counts_as_asking_again_and_undo():
+    t = AiAskTracker()
+    assert t.instruction("Bob", "你是不是AI啊") == AI_ASK_FIRST
+    assert t.instruction("Bob", "我再问一次。") == AI_ASK_AGAIN           # follow-up without the word "AI"
+    t2 = AiAskTracker()
+    t2.instruction("Amy", "你是AI吧")
+    t2.undo("Amy", "你是AI吧")                                            # that reply was cancelled / merged
+    assert t2.instruction("Amy", "你是AI吧，说真的") == AI_ASK_FIRST
+    assert t2.instruction("Amy", "今天天气不错") == ""
+    assert t2.instruction("Amy", "说真的") == ""                         # not right after an AI question
+
+
+def test_pause_mid_sentence_merges_and_cancels_half_reply():
+    """'我再问一次。' (pause) '你到底是不是AI？' -> one reply to the whole sentence, the half answer is cut."""
+    ds = FakeDeepSeek(reply="嗯嗯我想想啊这个问题", delay=0.4)
+    voice = FakeVoice()
+    voice.interrupted = 0
+    voice.interrupt = lambda: setattr(voice, "interrupted", voice.interrupted + 1)
+    chat, vrc = make_chat(ds, voice, filler_prob=0)
+    bb = Blackboard()
+    try:
+        async def run():
+            task = asyncio.create_task(chat.run(bb, lambda: ""))
+            chat.ai_ask.instruction("Bob", "你是AI吗")                     # asked once before
+            bb.heard.append(("Bob", "我再问一次。"))
+            await asyncio.sleep(0.2)                                      # reply still cooking
+            bb.heard.append(("Bob", "你到底是不是AI？"))
+            await asyncio.sleep(1.5)
+            task.cancel()
+        asyncio.run(run())
+        last = ds.requests[-1]["messages"]
+        assert last[-1]["content"] == "Bob: 我再问一次，你到底是不是AI？"
+        assert sum(1 for m in last if m["role"] == "user") == 1                # half-sentence removed from history
+        assert AI_ASK_AGAIN in last[0]["content"] and voice.interrupted >= 1
+    finally:
+        ds.close()
+        vrc.close()
+
+
+def test_voiceio_merges_utterance_that_trails_off():
+    from vrc_ai.voice.audio_io import ArraySource
+    from vrc_ai.voice.voice_io import VoiceIO
+    import numpy as np
+    bb = Blackboard()
+    v = VoiceIO(ArraySource(np.zeros(160, np.float32)), None, None, None, bb, human=True, hold_continuation=0.3)
+
+    async def run():
+        v._on_text("我昨天去了那个世界然后")
+        await asyncio.sleep(0.1)
+        assert bb.heard == []                          # waiting for the rest
+        v._on_text("看到好多人在跳舞")
+        v._on_text("你去过吗然后")
+        await asyncio.sleep(0.5)                        # nothing followed: flushed as is
+    asyncio.run(run())
+    assert [t for _, t in bb.heard] == ["我昨天去了那个世界然后，看到好多人在跳舞", "你去过吗然后"]
+    assert v.take_turn("你去过吗然后") is not None
+
+
+def test_agent_human_mode_has_no_ai_greeting_and_no_chatbox():
+    from vrc_ai.config import Config
+    from vrc_ai.main import Agent
+    ds = FakeDeepSeek(reply=lambda b: '{"intent": "wander", "say": "作为一个AI我在逛", "reason": "x"}'
+                      if b.get("response_format") else "还行")
+    try:
+        cfg = Config()
+        cfg.mock, cfg.human, cfg.strategy_min_period = True, True, 0.1
+        voice = FakeVoice()
+        agent = Agent(cfg, llm=DeepSeekClient("sk", ds.url, "deepseek-chat", timeout=3), voice=voice)
+        assert agent.chat.voice is voice and agent.chat.persona == HUMAN_PERSONA
+        asyncio.run(agent.run(seconds=1.5))
+        assert not any("AI" in t for t, _ in voice.said)          # no greeting, strategist line humanized
+        assert agent.osc.chat_log == []
+    finally:
+        ds.close()
+
+
+def test_evallog_writes_jsonl_and_summarizes(tmp_path):
+    log = EvalLog(tmp_path)
+    for lat in (0.8, 1.2, 1.0):
+        t = Turn("Amy", "hi", time.monotonic() - lat)
+        t.mark("audio_first")
+        t.reply = "嗯"
+        log.write(t)
+    lines = log.path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 3 and json.loads(lines[0])["heard"] == "hi" and "t_end" not in json.loads(lines[0])
+    assert "中位 1.0" in log.summary() and "中位 1.0" in summarize_file(log.path)

@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from pythonosc.dispatcher import Dispatcher
-from pythonosc.osc_server import ThreadingOSCUDPServer
+from pythonosc.osc_server import BlockingOSCUDPServer, ThreadingOSCUDPServer
 from pythonosc.udp_client import SimpleUDPClient
 
 from vrc_ai.blackboard import Blackboard, Entity
@@ -39,7 +39,8 @@ class FakeVRChat:
         self.msgs: list[tuple[str, tuple]] = []
         d = Dispatcher()
         d.set_default_handler(lambda addr, *a: self.msgs.append((addr, a)))
-        self.server = ThreadingOSCUDPServer(("127.0.0.1", self.port), d)
+        # one thread, packets handled in arrival order (threaded server could reorder release vs. move)
+        self.server = BlockingOSCUDPServer(("127.0.0.1", self.port), d)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def last(self, addr):
@@ -109,6 +110,7 @@ def test_avatar_params_from_vrchat_update_blackboard(vrc):
 class FakeDeepSeek:
     def __init__(self, reply="{}", status=200, delay=0.0):
         self.reply, self.status, self.delay = reply, status, delay
+        self.chunk_delay = 0.01
         self.requests: list[dict] = []
         self.headers: list[dict] = []
         outer = self
@@ -120,6 +122,17 @@ class FakeDeepSeek:
                 outer.headers.append(dict(self.headers))
                 time.sleep(outer.delay)
                 content = outer.reply(body) if callable(outer.reply) else outer.reply
+                if body.get("stream") and outer.status == 200:      # server-sent events, 2 chars per chunk
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    for i in range(0, len(content), 2):
+                        chunk = {"choices": [{"delta": {"content": content[i:i + 2]}}]}
+                        self.wfile.write(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode())
+                        self.wfile.flush()
+                        time.sleep(outer.chunk_delay)
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    return
                 data = json.dumps({"choices": [{"message": {"role": "assistant", "content": content}}]}).encode()
                 self.send_response(outer.status)
                 self.send_header("Content-Type", "application/json")

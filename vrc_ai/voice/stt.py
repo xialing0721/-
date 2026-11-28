@@ -23,9 +23,34 @@ class SttBackend(Protocol):
     def transcribe(self, audio: np.ndarray, sr: int = 16000) -> str | None: ...
 
 
+_DLL_DIRS_ADDED = False
+
+
+def add_nvidia_dll_dirs() -> None:
+    """Windows: the pip wheels nvidia-cublas-cu12 / nvidia-cudnn-cu12 put their DLLs in site-packages/nvidia/*/bin,
+    which is not on the DLL search path. Add them so CTranslate2 can find cublas64_12.dll / cudnn64_9.dll."""
+    global _DLL_DIRS_ADDED
+    import os
+    import sys
+    if _DLL_DIRS_ADDED or sys.platform != "win32":
+        return
+    _DLL_DIRS_ADDED = True
+    import glob
+    import site
+    roots = site.getsitepackages() + [site.getusersitepackages()]
+    for root in roots:
+        for d in glob.glob(os.path.join(root, "nvidia", "*", "bin")):
+            try:
+                os.add_dll_directory(d)
+            except OSError:
+                continue
+            os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+
+
 def cuda_runtime_ok() -> bool:
     """faster-whisper's "auto" picks CUDA whenever an NVIDIA GPU exists, but then needs the CUDA 12
     cuBLAS/cuDNN DLLs at the first decode. Check up front so we can choose CPU cleanly."""
+    add_nvidia_dll_dirs()
     try:
         import ctranslate2
         if ctranslate2.get_cuda_device_count() == 0:
@@ -49,14 +74,22 @@ class WhisperStt:
 
     def __init__(self, model: str = "small", language: str | None = "zh", device: str = "auto"):
         from faster_whisper import WhisperModel
-        if device == "auto" and not cuda_runtime_ok():
-            device = "cpu"
-        compute = "int8" if device in ("cpu", "auto") else "float16"
+        if device == "auto":
+            device = "cuda" if cuda_runtime_ok() else "cpu"
+        compute = "int8" if device == "cpu" else "float16"
+        self.device = device
         self.model_name = model
         self.model = WhisperModel(model, device=device, compute_type=compute)
         self.language = language or None
         # Whisper tends to output Traditional Chinese; a Simplified prompt steers it (and adds punctuation).
-        self.prompt = "以下是普通话的句子，我们在VRChat里聊天。" if self.language == "zh" else None
+        self.prompt = "以下是普通话的句子，我们在VRChat里聊天，可能会问到你是不是AI。" if self.language == "zh" else None
+
+    def warmup(self) -> None:
+        """The first GPU decode takes ~5 s (kernel load); do it at startup, not on the first sentence."""
+        try:
+            self._run(np.zeros(16000, np.float32))
+        except RuntimeError:
+            pass
 
     def _run(self, audio: np.ndarray):
         segs, _ = self.model.transcribe(audio, language=self.language, beam_size=1,
@@ -80,6 +113,7 @@ class WhisperStt:
             from faster_whisper import WhisperModel
             self.model = None
             gc.collect()
+            self.device = "cpu"
             self.model = WhisperModel(self.model_name, device="cpu", compute_type="int8")
             segs = self._run(audio)
         segs = [s for s in segs if s.no_speech_prob < 0.6 and s.avg_logprob > -1.2]

@@ -63,6 +63,14 @@ class Config:
         "3) 被骂时保持友好，不反击。",
     ))
 
+    # Human-like conversation (default ON; --no-human / VRC_AI_HUMAN=0 turns it off). See docs/HUMAN_EVAL_PLAN.md.
+    human: bool = _env("VRC_AI_HUMAN", "1") != "0"
+    human_persona: str = field(default_factory=lambda: _env("VRC_AI_HUMAN_PERSONA", ""))   # "" = persona.HUMAN_PERSONA
+    filler_prob: float = float(_env("VRC_FILLER_PROB", "0.35"))      # chance of "嗯/啊？" while the reply is cooking
+    filler_delay: float = float(_env("VRC_FILLER_DELAY", "0.7"))     # only if nothing was said after this many s
+    vad_hangover: float = float(_env("VRC_VAD_HANGOVER", "0.4"))     # silence that ends an utterance (s)
+    eval_log_dir: str = _env("VRC_EVAL_LOG_DIR", "eval_logs")         # per-turn latency/transcript logs; "" = off
+
     # Vision (screen OCR). Calibrate hfov/turn rate/nameplate size for your setup, see README.
     vision: bool = _env("VRC_AI_VISION", "0") == "1"
     hfov_deg: float = float(_env("VRC_HFOV", "90"))

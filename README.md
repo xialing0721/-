@@ -118,6 +118,26 @@ python -m vrc_ai.main --list-audio
 - 语音本身不带名字，AI 会把说话人猜成 6 米内最近的玩家（需要开 `--vision`），否则记为"附近的人"。
 - 已过滤 Whisper 在静音/音乐时常见的幻觉文本（如"字幕由…提供"、"谢谢观看"）。
 
+## 拟人模式（默认开启）
+
+角色用一个普通玩家的人设、口语化地语音聊天，不主动说自己是 AI；**请口头告诉在场的人这是 AI**。
+被认真问两次"你是不是 AI"会承认（给没听到说明的人兜底）。方案和评估方法见 [docs/HUMAN_EVAL_PLAN.md](docs/HUMAN_EVAL_PLAN.md)。
+
+- 关闭：`start.bat --no-human`，或 `.env` 里写 `VRC_AI_HUMAN=0`（回到"我是 AI"人设和开场白）。
+- 拟人模式下有语音时不发聊天框；回复边生成边说；回复慢时偶尔先说"嗯…"；对方停顿后接着说会合并成一句再回答；
+  用耳机回环收音时（`loopback:`）AI 说话时也在听，被插话会停下来。
+- 每轮对话的识别文本、回复和各环节耗时写在 `eval_logs/<日期>/<时间>.jsonl`（不含音频和密钥），退出时打印延迟汇总。
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `VRC_AI_HUMAN` | `1` | `0` = 关闭拟人模式 |
+| `VRC_AI_HUMAN_PERSONA` | 内置 | 自定义人设提示词 |
+| `VRC_FILLER_PROB` / `VRC_FILLER_DELAY` | `0.35` / `0.7` | 回复没出来时说"嗯…"的概率 / 等待秒数 |
+| `VRC_VAD_HANGOVER` | `0.4` | 对方停顿多久算说完（秒） |
+| `VRC_EVAL_LOG_DIR` | `eval_logs` | 对话日志目录，留空 = 不记录 |
+
+有 NVIDIA 显卡时，install.bat 会装 CUDA 库让语音识别用显卡（约 0.2 秒/句，CPU 约 3 秒）。
+
 ## VR 全身模式（AnyaDance）
 
 使用 [AnyaDance](https://github.com/anyapipira/AnyaDance)（Apache-2.0，Pipira 的 Project Anya 的一部分）提供的

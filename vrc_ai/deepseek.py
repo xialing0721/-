@@ -74,6 +74,66 @@ class DeepSeekClient:
         self.stats["cache_hit_tokens"] += u.get("prompt_cache_hit_tokens", 0)
         return content
 
+    async def chat_stream(self, messages: list[dict], *, temperature: float = 0.8, max_tokens: int = 120):
+        """Async generator of text deltas (server-sent events). Lets speech start on the first clause."""
+        if not self.available:
+            raise LLMError("DEEPSEEK_API_KEY not set")
+        if not self._rate_ok():
+            raise LLMError("rate limited (local)")
+        self._calls.append(time.monotonic())
+        self.stats["calls"] += 1
+        payload = {"model": self.model, "messages": messages, "temperature": temperature,
+                   "max_tokens": max_tokens, "stream": True}
+        loop = asyncio.get_running_loop()
+        q: asyncio.Queue = asyncio.Queue()
+        DONE = object()
+        t0 = time.monotonic()
+
+        def worker() -> None:
+            req = urllib.request.Request(
+                f"{self.base_url}/chat/completions", data=json.dumps(payload).encode(),
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}",
+                         "Accept": "text/event-stream"})
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                    for raw in r:
+                        line = raw.decode("utf-8", "replace").strip()
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            delta = json.loads(data)["choices"][0]["delta"].get("content") or ""
+                        except (json.JSONDecodeError, KeyError, IndexError):
+                            continue
+                        if delta:
+                            loop.call_soon_threadsafe(q.put_nowait, delta)
+            except urllib.error.HTTPError as e:
+                loop.call_soon_threadsafe(q.put_nowait, LLMError(f"HTTP {e.code}: {e.read()[:300].decode(errors='replace')}"))
+            except Exception as e:
+                loop.call_soon_threadsafe(q.put_nowait, LLMError(str(e) or type(e).__name__))
+            finally:
+                loop.call_soon_threadsafe(q.put_nowait, DONE)
+
+        asyncio.get_running_loop().run_in_executor(None, worker)
+        first = True
+        while True:
+            try:
+                item = await asyncio.wait_for(q.get(), self.timeout + 1)
+            except asyncio.TimeoutError as e:
+                self.stats["errors"] += 1
+                raise LLMError("stream timeout") from e
+            if item is DONE:
+                break
+            if isinstance(item, LLMError):
+                self.stats["errors"] += 1
+                raise item
+            if first:
+                self.stats["latencies"].append(time.monotonic() - t0)
+                first = False
+            yield item
+
     async def chat_json(self, messages: list[dict], **kw) -> dict:
         text = await self.chat(messages, json_mode=True, **kw)
         try:
