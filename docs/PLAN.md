@@ -64,7 +64,9 @@ LLM 输出的是低频的高层意图（例如 `{"goal": "chase", "target": "red
 * 模型选择：
   * **对话、战略决策** → `deepseek-chat`（延迟低，支持 JSON 输出 `response_format: {"type":"json_object"}`）。
   * **复杂解谜/长期规划**（可选，非实时）→ `deepseek-reasoner`。
-* DeepSeek 官方 API 目前是纯文本模型，**视觉需另接**：先用 OCR / 目标检测把画面转成文字描述，
+* （2026-11 更新）当前模型为 `deepseek-flash`（支持图片输入）与 `deepseek-v4-pro`，`deepseek-chat` 为关闭思考的 flash。
+  线上测试中 flash 能直接从截图读出名牌、左右位置、远近和提示文字（约 1 秒/张），可作为 OCR 的补充。
+* 早期方案（仍保留为默认的本地方案）：先用 OCR / 目标检测把画面转成文字描述，
   再交给 DeepSeek；或者把视觉模块换成任意视觉模型，输出统一写入 Blackboard。
 * 调用策略：
   * 全部异步、带超时（默认 8s），失败时 **保留上一个意图**，游戏逻辑不中断。
@@ -158,7 +160,7 @@ class GamePlugin:
 | P2 独立游戏逻辑（3–5 天） | Blackboard、三层决策、插件框架、IdleWander | 断网时也能自主漫步、防卡死 |
 | P3 感知（1 周） | 屏幕截图 + OCR/YOLO、STT 语音输入、TTS 语音输出 | 能"看到"附近玩家、听懂语音 |
 
-> **进度**：P0–P3 已完成。
+> **进度**：P0–P3 已完成，并接入 AnyaDance VR 全身；真实 DeepSeek 线上测试 18/18 通过（见 `live_test_report.md`）。
 > 视觉：名牌 OCR → 方向/距离 → 平滑跟踪 + 转向推算，鬼抓人提示文字识别，校准工具。
 > 语音：能量 VAD 分句 → faster-whisper（简体中文）→ 对话；Edge TTS / pyttsx3 / espeak → 虚拟声卡；半双工防自听。
 | P4 具体游戏（每个 2–5 天） | TagGame 等插件 + 针对性视觉识别 | 能在指定世界完整玩一局 |
@@ -182,11 +184,13 @@ vrc_ai/
   perception.py      感知层：OSC 回传、模拟世界 MockPerception、屏幕视觉 ScreenPerception
   voice/             VAD（vad.py）、语音识别（stt.py）、语音合成（tts.py）、声卡（audio_io.py）、收发调度（voice_io.py）
   vision/            名牌 OCR（nameplates.py）、跟踪（tracker.py）、截屏、OCR 后端、校准工具
+  vr_body.py         AnyaDance VR 全身：60Hz 姿态帧、摇杆移动、身体转向、注视、手势、驱动日志监听
   games/
     base.py          GamePlugin 基类
     idle_wander.py   默认漫步/社交
     tag_game.py      鬼抓人示例
   main.py            入口：asyncio 调度三层循环
+scripts/live_test.py 真实 DeepSeek 线上测试（报告 docs/live_test_report.md）
 tests/               离线单元测试（不需要 VRChat、不需要 API Key）
 ```
 

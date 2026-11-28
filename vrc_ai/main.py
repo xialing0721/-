@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import time
 
@@ -119,6 +120,11 @@ class Agent:
         self.last_tick = time.monotonic()
         return out
 
+    def chat_context(self) -> str:
+        """What the conversation layer should know: which game, what we're doing right now, what we see."""
+        return (f"正在玩：{self.plugin.name}（{self.plugin.rules[:80]}）；我现在的行动：{self.intent.name}；"
+                f"状态：{json.dumps(self.plugin.summarize(self.bb), ensure_ascii=False)[:400]}")
+
     async def control_loop(self) -> None:
         n_per_tactic = max(1, round(self.cfg.tactics_period / self.cfg.reflex_period))
         i = 0
@@ -163,7 +169,7 @@ class Agent:
             except OSError as e:
                 log.warning("AnyaDance log listener unavailable: %s", e)
         coros = [self.control_loop(), self.strategy_loop(), self.watchdog(),
-                 self.chat.run(self.bb, lambda: str(self.plugin.summarize(self.bb)))]
+                 self.chat.run(self.bb, self.chat_context)]
         if self.voice:
             coros.append(self.voice.run())
         tasks = [asyncio.create_task(c) for c in coros]

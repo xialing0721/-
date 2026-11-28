@@ -39,6 +39,12 @@ pip install -r requirements-voice.txt
 python -m vrc_ai.main --voice --vision
 ```
 
+开启 VR 全身（通过 AnyaDance 虚拟 VR 设备：头、双手、腰、双脚，能挥手、点头、指人、鼓掌、跳舞）：
+
+```bash
+python -m vrc_ai.main --vr-body --vision --voice
+```
+
 运行测试：
 
 ```bash
@@ -96,6 +102,41 @@ python -m vrc_ai.main --list-audio
 - AI 说话时会暂停收听（半双工），不会把自己的声音当成别人在说话。
 - 语音本身不带名字，AI 会把说话人猜成 6 米内最近的玩家（需要开 `--vision`），否则记为"附近的人"。
 - 已过滤 Whisper 在静音/音乐时常见的幻觉文本（如"字幕由…提供"、"谢谢观看"）。
+
+## VR 全身模式（AnyaDance）
+
+使用 [AnyaDance](https://github.com/anyapipira/AnyaDance)（Apache-2.0，Pipira 的 Project Anya 的一部分）提供的
+SteamVR 虚拟设备驱动，让 AI 以 VR 玩家身份进入 VRChat。本项目只实现了它的 UDP 协议客户端（`vrc_ai/vr_body.py`），没有复制其代码。
+
+1. 从 [AnyaDance Releases](https://github.com/anyapipira/AnyaDance/releases) 下载并解压，运行 `AnyaDance.exe` →
+   同意说明 → **Register Driver** → **Restart SteamVR**。
+2. **关闭 `AnyaDance.exe`**（它会持续发送 T 姿势，和本程序抢控制权），驱动会继续运行。
+3. 以 VR 模式启动 VRChat（建议开启全身追踪校准），然后运行 `python -m vrc_ai.main --vr-body`。
+4. 视觉：虚拟头显的画面会显示在桌面窗口里，`--vision` 截取的就是 AI 的视角。
+
+控制映射：左摇杆 = 移动，整个身体旋转 = 转向（不受 VRChat 跳转式转向设置影响），右手 A 键 = 跳跃，
+头部会自动看向前方 8 米内最近的玩家；DeepSeek 可以在决策中附带动作（wave/nod/shake/point/clap/thumbs_up/dance）。
+姿势参数是通用初始值，不同 Avatar 比例需在游戏内微调（`vr_body.py` 顶部的 `POSE_IDLE` 等常量）。
+
+用完请在 AnyaDance 中 **Unregister Driver** 并重启 SteamVR，恢复真实设备。
+注意 AnyaDance 的免责声明：向在线游戏输入虚拟追踪数据可能违反服务条款，请在私人实例中使用并标明 AI 身份。
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `VRC_AI_VR_BODY` | `0` | `1` = 开启 VR 全身（同 `--vr-body`） |
+| `ANYADANCE_PORT` | `39570` | AnyaDance 驱动的 UDP 端口 |
+
+## 线上测试（真实 DeepSeek）
+
+```bash
+python scripts/live_test.py
+```
+
+测试战略决策、对话、截图理解、完整运行，并统计延迟和费用，报告写到 `docs/live_test_report.md`。
+一次完整测试约 26 次调用，费用约 0.01 美元。最近一次结果见 [docs/live_test_report.md](docs/live_test_report.md)。
+
+关于模型：DeepSeek 现在的模型是 `deepseek-flash`（V4.1，支持看图）和 `deepseek-v4-pro`；
+`deepseek-chat` 仍可用，等于关闭思考的 flash，延迟约 0.9 秒，适合实时决策（默认值）。
 
 ## 视觉校准
 

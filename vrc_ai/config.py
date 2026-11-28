@@ -33,7 +33,10 @@ class Config:
     chat_min_interval: float = 1.6
     persona: str = field(default_factory=lambda: _env(
         "VRC_AI_PERSONA",
-        "你是一个在 VRChat 里玩耍的友好 AI 角色，说话简短活泼，会主动告诉别人自己是 AI。",
+        "你是一个在 VRChat 里玩耍的友好 AI 角色，说话简短活泼。"
+        "规则：1) 用对方说话的语言回复（对方说英文就全用英文，说日文就用日文）；"
+        "2) 第一次和某人说话、或被问到时，说明自己是 AI，其余时候不用每句都提；"
+        "3) 被骂时保持友好，不反击。",
     ))
 
     # Vision (screen OCR). Calibrate hfov/turn rate/nameplate size for your setup, see README.
