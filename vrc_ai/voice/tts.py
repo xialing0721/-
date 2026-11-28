@@ -18,6 +18,31 @@ def speakable(text: str, limit: int = 120) -> str:
     return " ".join(text.split())[:limit]
 
 
+VOICES = {   # language -> (female, male) Edge voices; override with VRC_TTS_VOICE_EN / _JA / _KO
+    "en": ("en-US-AvaNeural", "en-US-AndrewNeural"),
+    "ja": ("ja-JP-NanamiNeural", "ja-JP-KeitaNeural"),
+    "ko": ("ko-KR-SunHiNeural", "ko-KR-InJoonNeural"),
+}
+_MALE_ZH = ("Yunxi", "Yunjian", "Yunyang", "Yunfeng", "Yunhao", "Yunye", "Yunze")
+
+
+def text_language(text: str) -> str | None:
+    """Rough script-based language of a reply: ko (Hangul), ja (kana), zh (Han), en (Latin letters)."""
+    hangul = len(re.findall(r"[가-힯]", text))
+    kana = len(re.findall(r"[぀-ヿ]", text))
+    han = len(re.findall(r"[一-鿿]", text))
+    latin = len(re.findall(r"[A-Za-z]", text))
+    if hangul:
+        return "ko"
+    if kana:
+        return "ja"
+    if han and han * 3 >= latin:          # Chinese with a few English words ("VRChat") is still Chinese
+        return "zh"
+    if latin:
+        return "en"
+    return None
+
+
 class TtsBackend(Protocol):
     async def synth(self, text: str) -> tuple[np.ndarray, int]: ...
 
@@ -38,10 +63,19 @@ class EdgeTts:
             import edge_tts.communicate as ec      # edge-tts pins certifi; no public option for this
             ec._SSL_CTX = ssl.create_default_context(cafile=cafile)
 
+    def voice_for(self, text: str) -> str:
+        """Same speaker, other language: pick a voice that matches the reply's language (same gender)."""
+        lang = text_language(text)
+        if lang == "zh" or lang is None:
+            return self.voice
+        male = any(m in self.voice for m in _MALE_ZH)
+        import os
+        return os.environ.get(f"VRC_TTS_VOICE_{lang.upper()}") or VOICES[lang][1 if male else 0]
+
     async def synth(self, text: str) -> tuple[np.ndarray, int]:
         import edge_tts
         import miniaudio
-        comm = edge_tts.Communicate(text, self.voice, rate=self.rate)
+        comm = edge_tts.Communicate(text, self.voice_for(text), rate=self.rate)
         mp3 = b"".join([c["data"] async for c in comm.stream() if c["type"] == "audio"])
         d = miniaudio.decode(mp3, output_format=miniaudio.SampleFormat.FLOAT32, nchannels=1, sample_rate=self.sr)
         return np.asarray(d.samples, dtype=np.float32), self.sr

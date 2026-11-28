@@ -162,6 +162,46 @@ def test_llm_failure_sounds_like_lag_not_silence():
         vrc.close()
 
 
+@pytest.mark.parametrize("text,lang", [
+    ("我们去玩吧", "zh"), ("我在 VRChat 里玩", "zh"), ("yeah I'm just chilling", "en"),
+    ("うん、そうだね", "ja"), ("안녕하세요", "ko"), ("123 !!", None),
+])
+def test_text_language(text, lang):
+    from vrc_ai.voice.tts import text_language
+    assert text_language(text) == lang
+
+
+def test_tts_voice_follows_reply_language_and_gender():
+    from vrc_ai.voice.tts import EdgeTts
+    f, m = EdgeTts("zh-CN-XiaoxiaoNeural"), EdgeTts("zh-CN-YunxiNeural")
+    assert f.voice_for("你好呀") == "zh-CN-XiaoxiaoNeural"
+    assert f.voice_for("hey what's up") == "en-US-AvaNeural"
+    assert m.voice_for("hey what's up") == "en-US-AndrewNeural"
+    assert m.voice_for("こんにちは") == "ja-JP-KeitaNeural"
+
+
+def test_reply_language_follows_speaker():
+    from vrc_ai.persona import language_instruction, pick_filler, FILLERS_BY_LANG
+    ds = FakeDeepSeek(reply="haha yeah, just got here")
+    voice = FakeVoice()
+    chat, vrc = make_chat(ds, voice, filler_prob=0)
+    try:
+        en = Turn("Amy", "hey are you new here?", time.monotonic())
+        en.lang = "en"
+        asyncio.run(chat.reply("Amy", "hey are you new here?", turn=en))
+        zh = Turn("Amy", "你会说中文吗", time.monotonic())
+        zh.lang = "zh"
+        asyncio.run(chat.reply("Amy", "你会说中文吗", turn=zh))
+        assert language_instruction("en") in ds.requests[0]["messages"][0]["content"]
+        assert language_instruction("zh") in ds.requests[1]["messages"][0]["content"]
+        assert chat.evallog.turns[0].lang == "en"
+        assert pick_filler(random.Random(0), "en") in FILLERS_BY_LANG["en"]
+        assert humanize("Certainly! As an AI, I can't dance. I hope this helps!") == "I can't dance."
+    finally:
+        ds.close()
+        vrc.close()
+
+
 def test_follow_up_counts_as_asking_again_and_undo():
     t = AiAskTracker()
     assert t.instruction("Bob", "你是不是AI啊") == AI_ASK_FIRST

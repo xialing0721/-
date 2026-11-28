@@ -16,7 +16,7 @@ from collections import deque
 from .deepseek import DeepSeekClient, LLMError
 from .evallog import EvalLog, Turn
 from .osc_io import OscIO
-from .persona import AiAskTracker, humanize, pick_filler, split_sentences
+from .persona import AiAskTracker, humanize, language_instruction, pick_filler, split_sentences
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +34,16 @@ def split_chat(text: str, limit: int = 144) -> list[str]:
         cut = cut + 1 if cut > limit // 2 else limit
         out.append(text[:cut].strip())
         text = text[cut:].strip()
+    return out
+
+
+def join_pieces(pieces: list[str]) -> str:
+    """Re-join spoken pieces: Chinese/Japanese need no space, English does ("Nah," + "been" -> "Nah, been")."""
+    out = ""
+    for p in pieces:
+        if out and out[-1].isascii() and p[:1].isascii() and not out.endswith(" "):
+            out += " "
+        out += p
     return out
 
 
@@ -113,6 +123,9 @@ class Chat:
         turn.ai_question = bool(extra)
         if admitted_before and not extra:
             extra = f"（你已经向 {speaker} 承认过自己是 AI，之后不要再说自己是真人。）"
+        lang_rule = language_instruction(turn.lang)
+        if lang_rule:
+            extra = (extra + "\n" + lang_rule).strip()
         msgs = self._messages(speaker, text, context, extra)
         said: list[str] = []
         filler_task = asyncio.create_task(self._maybe_filler(turn, said))
@@ -149,7 +162,7 @@ class Chat:
             filler_task.cancel()
             if self.use_chatbox:
                 self.osc.typing(False)
-        ans = "".join(said)
+        ans = join_pieces(said)
         turn.reply = ans
         self.history.append({"role": "assistant", "content": ans})
         if self.voice is None or not hasattr(self.voice, "finish_turn"):
@@ -166,7 +179,7 @@ class Chat:
         if wait > 0:
             await asyncio.sleep(wait)
         if not said:
-            f = pick_filler(self.rng)
+            f = pick_filler(self.rng, turn.lang or "zh")
             if self.voice.say_filler(f, turn):
                 turn.filler = f
 
@@ -193,7 +206,7 @@ class Chat:
                     self.history.pop()
                     self.ai_ask.undo(a_speaker, a_text)
             if same_sentence:
-                text = a_text.rstrip("。.!！?？ ") + "，" + text
+                text = a_text.rstrip("。.!！?？ ") + ("，" if (turn is None or turn.lang in ("", "zh", "ja")) else ", ") + text
                 if turn is not None:
                     turn.heard = text           # latency still counts from the end of the *last* part
                 else:

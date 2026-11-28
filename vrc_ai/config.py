@@ -86,7 +86,7 @@ class Config:
     tts: str = _env("VRC_TTS", "edge")                      # edge | pyttsx3 | espeak
     tts_voice: str = _env("VRC_TTS_VOICE", "zh-CN-XiaoxiaoNeural")
     stt_model: str = _env("VRC_STT_MODEL", "small")         # tiny/base/small/medium/large-v3
-    stt_lang: str = _env("VRC_STT_LANG", "zh")              # "" = auto detect
+    stt_lang: str = _env("VRC_STT_LANG", "auto")            # auto = detect zh/en/ja/ko per utterance; or fix e.g. zh
 
     # VR body through the AnyaDance SteamVR driver (virtual HMD + controllers + trackers)
     vr_body: bool = _env("VRC_AI_VR_BODY", "0") == "1"

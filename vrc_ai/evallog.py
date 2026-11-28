@@ -25,6 +25,7 @@ class Turn:
     reply: str = ""
     filler: str = ""
     ai_question: bool = False
+    lang: str = ""                       # language detected in what they said (reply uses the same)
     wall: str = field(default_factory=lambda: time.strftime("%H:%M:%S"))
 
     def mark(self, what: str) -> None:

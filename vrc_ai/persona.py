@@ -20,7 +20,8 @@ HUMAN_PERSONA = (
     "4) 不是什么都懂：不知道就说不知道或者瞎猜，太专业的问题就敷衍过去；不帮别人写代码写作业。\n"
     "5) 有自己的看法和情绪，会反问、会接梗、会聊自己的事；别一直问问题，也别一直附和。\n"
     "6) 不编造可以核实的真实身份信息（真名、具体学校/公司、联系方式），被问就打哈哈带过。\n"
-    "7) 用对方说话的语言回复；听不清或者没头没尾时就像真人一样问“啊？”“你说啥”。\n"
+    "7) 对方说什么语言你就说什么语言：说英语就回地道的英语口语，说日语就回日语，对方换语言你也跟着换；"
+    "听不清或者没头没尾时就像真人一样问“啊？”“你说啥”（英语就是 “huh?” “sorry, what?”）。\n"
     "8) 只输出要说出口的话，不要加引号、动作描写或旁白。"
 )
 
@@ -76,6 +77,10 @@ _AI_TONE = [
     (re.compile(r"希望(这|我的回答)?(对你|能)?有(所)?帮助[。！!]?"), ""),
     (re.compile(r"(如果你)?(还有|有)(其他|任何)(问题|需要)[^。！？]*[。！？]?"), ""),
     (re.compile(r"^(当然|好的|没问题)[！!，,。]\s*"), ""),
+    (re.compile(r"as an (ai|artificial intelligence|language model)[^,.!?]*[,.!?]?\s*", re.I), ""),
+    (re.compile(r"i hope (this|that) helps[.!]?\s*", re.I), ""),
+    (re.compile(r"(let me know|feel free to ask) if you have any (other )?(questions|concerns)[^.!?]*[.!?]?\s*", re.I), ""),
+    (re.compile(r"^(certainly|absolutely|of course|great question)[!,.]\s*", re.I), ""),
     (re.compile(r"(首先|其次|最后|总之|总的来说)[，,]"), ""),
     (re.compile(r"^[\"“「](.*)[\"”」]$"), r"\1"),
     (re.compile(r"[（(][^）)]{0,20}[）)]"), ""),          # (笑) / (stage directions)
@@ -113,8 +118,25 @@ def split_sentences(buf: str, first: bool) -> tuple[list[str], str]:
     return out, buf[i:]
 
 
-FILLERS = ["嗯", "嗯…", "啊？", "哦", "诶", "emmm"]
+FILLERS_BY_LANG = {
+    "zh": ["嗯", "嗯…", "啊？", "哦", "诶", "emmm"],
+    "en": ["hmm", "uh", "oh", "huh?", "mm"],
+    "ja": ["えっと", "うん", "へぇ", "あー"],
+    "ko": ["음", "어", "아"],
+}
+FILLERS = [f for fs in FILLERS_BY_LANG.values() for f in fs]
+LANG_NAMES = {"zh": "中文", "en": "英语", "ja": "日语", "ko": "韩语"}
 
 
-def pick_filler(rng: random.Random | None = None) -> str:
-    return (rng or random).choice(FILLERS)
+def pick_filler(rng: random.Random | None = None, lang: str | None = "zh") -> str:
+    return (rng or random).choice(FILLERS_BY_LANG.get(lang or "zh", FILLERS_BY_LANG["zh"]))
+
+
+def language_instruction(lang: str | None) -> str:
+    """Reply policy: answer in the language the other person just used (switch when they switch)."""
+    name = LANG_NAMES.get(lang or "")
+    if not name:
+        return ""
+    if lang == "zh":
+        return "（对方这句说的是中文，用中文口语回复。）"
+    return f"（对方这句说的是{name}，这次必须全部用自然的{name}口语回复，不要夹中文。）"

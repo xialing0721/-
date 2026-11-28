@@ -69,10 +69,26 @@ def cuda_runtime_ok() -> bool:
         return False
 
 
-class WhisperStt:
-    """faster-whisper on CPU (int8) or GPU. Model is downloaded on first use."""
 
-    def __init__(self, model: str = "small", language: str | None = "zh", device: str = "auto"):
+PROMPTS = {
+    # Whisper tends to output Traditional Chinese; a Simplified prompt steers it (and adds punctuation).
+    "zh": "以下是普通话的句子，我们在VRChat里聊天，可能会问到你是不是AI。",
+    "en": "We're hanging out and chatting in VRChat. Someone might ask if you're an AI.",
+    "ja": "VRChatで雑談しています。",
+}
+AUTO_LANGS = ("zh", "en", "ja", "ko")
+
+
+class WhisperStt:
+    """faster-whisper on CPU (int8) or GPU. Model is downloaded on first use.
+
+    language: "zh" / "en" / ... fixed, or "auto" (or None / "") = detect per utterance among AUTO_LANGS;
+    when detection is unsure, keep the previous utterance's language (default `fallback`).
+    The language of the last utterance is in `last_language` (used to answer in the same language).
+    """
+
+    def __init__(self, model: str = "small", language: str | None = "zh", device: str = "auto",
+                 fallback: str = "zh", min_prob: float = 0.5):
         from faster_whisper import WhisperModel
         if device == "auto":
             device = "cuda" if cuda_runtime_ok() else "cpu"
@@ -80,22 +96,36 @@ class WhisperStt:
         self.device = device
         self.model_name = model
         self.model = WhisperModel(model, device=device, compute_type=compute)
-        self.language = language or None
-        # Whisper tends to output Traditional Chinese; a Simplified prompt steers it (and adds punctuation).
-        self.prompt = "以下是普通话的句子，我们在VRChat里聊天，可能会问到你是不是AI。" if self.language == "zh" else None
+        self.auto = not language or language == "auto"
+        self.language = None if self.auto else language
+        self.fallback, self.min_prob = fallback, min_prob
+        self.last_language = self.language or fallback
+        self.prompt = PROMPTS.get(self.language) if self.language else None
 
     def warmup(self) -> None:
         """The first GPU decode takes ~5 s (kernel load); do it at startup, not on the first sentence."""
         try:
-            self._run(np.zeros(16000, np.float32))
+            self._run(np.zeros(16000, np.float32), self.last_language)
         except RuntimeError:
             pass
 
-    def _run(self, audio: np.ndarray):
-        segs, _ = self.model.transcribe(audio, language=self.language, beam_size=1,
+    def detect(self, audio: np.ndarray) -> str:
+        """Most likely of AUTO_LANGS; unsure -> stay with the previous language."""
+        _, _, probs = self.model.detect_language(audio)
+        best = max((p for p in probs if p[0] in AUTO_LANGS), key=lambda p: p[1], default=None)
+        if best is None or best[1] < self.min_prob:
+            return self.last_language
+        return best[0]
+
+    def _run(self, audio: np.ndarray, language: str | None):
+        segs, _ = self.model.transcribe(audio, language=language, beam_size=1,
                                         condition_on_previous_text=False, vad_filter=False,
-                                        initial_prompt=self.prompt)
+                                        initial_prompt=PROMPTS.get(language) if self.auto else self.prompt)
         return list(segs)                              # generator: decoding (and CUDA loading) happens here
+
+    def _transcribe(self, audio: np.ndarray):
+        lang = self.detect(audio) if self.auto else self.language
+        return self._run(audio, lang), lang
 
     def transcribe(self, audio: np.ndarray, sr: int = 16000) -> str | None:
         if sr != 16000:
@@ -103,7 +133,7 @@ class WhisperStt:
             audio = np.interp(idx, np.arange(len(audio)), audio)
         audio = audio.astype(np.float32)
         try:
-            segs = self._run(audio)
+            segs, lang = self._transcribe(audio)
         except RuntimeError as e:
             # "auto" picks the GPU when an NVIDIA card is present, but the CUDA 12 runtime (cublas/cudnn DLLs)
             # is often not installed: fall back to CPU once instead of failing every utterance.
@@ -115,6 +145,9 @@ class WhisperStt:
             gc.collect()
             self.device = "cpu"
             self.model = WhisperModel(self.model_name, device="cpu", compute_type="int8")
-            segs = self._run(audio)
+            segs, lang = self._transcribe(audio)
         segs = [s for s in segs if s.no_speech_prob < 0.6 and s.avg_logprob > -1.2]
-        return clean_transcript("".join(s.text for s in segs))
+        text = clean_transcript("".join(s.text for s in segs))
+        if text and lang:
+            self.last_language = lang
+        return text

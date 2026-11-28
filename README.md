@@ -110,7 +110,7 @@ python -m vrc_ai.main --list-audio
 | `VRC_TTS` | `edge` | `edge`（在线，中文音色好）/ `pyttsx3`（离线，Windows 自带语音）/ `espeak` |
 | `VRC_TTS_VOICE` | `zh-CN-XiaoxiaoNeural` | Edge 音色，如 `zh-CN-YunxiNeural`（男）、`zh-CN-XiaoyiNeural` |
 | `VRC_STT_MODEL` | `small` | Whisper 模型：`base` 更快，`medium` 更准；有 NVIDIA 显卡会自动用 GPU |
-| `VRC_STT_LANG` | `zh` | 留空 = 自动识别语言 |
+| `VRC_STT_LANG` | `auto` | `auto` = 每句自动识别中/英/日/韩，AI 用对方的语言回复（语音也换成对应语言的音色）；写 `zh` 等则固定 |
 | `EDGE_TTS_CAFILE` | 空 | 公司/学校网络有 HTTPS 代理时，指定证书文件 |
 
 说明：
@@ -123,6 +123,7 @@ python -m vrc_ai.main --list-audio
 角色用一个普通玩家的人设、口语化地语音聊天，不主动说自己是 AI；**请口头告诉在场的人这是 AI**。
 被认真问两次"你是不是 AI"会承认（给没听到说明的人兜底）。方案和评估方法见 [docs/HUMAN_EVAL_PLAN.md](docs/HUMAN_EVAL_PLAN.md)。
 
+- **对方说什么语言就用什么语言回**：每句话自动识别语言（中/英/日/韩），回复和 TTS 音色跟着换，对方换语言 AI 也跟着换。`VRC_TTS_VOICE_EN` / `_JA` / `_KO` 可指定各语言音色。
 - 关闭：`start.bat --no-human`，或 `.env` 里写 `VRC_AI_HUMAN=0`（回到"我是 AI"人设和开场白）。
 - 拟人模式下有语音时不发聊天框；回复边生成边说；回复慢时偶尔先说"嗯…"；对方停顿后接着说会合并成一句再回答；
   用耳机回环收音时（`loopback:`）AI 说话时也在听，被插话会停下来。

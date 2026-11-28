@@ -62,16 +62,17 @@ class VoiceIO:
         self.spoken: list[str] = []
         self._threads: list[threading.Thread] = []
         self._turns: dict[str, Turn] = {}
-        self._pending: tuple[str, float] | None = None      # (text, t_end) held because it trailed off
+        self._pending: tuple[str, float, str | None] | None = None      # (text, t_end) held because it trailed off
         self._pending_handle: asyncio.TimerHandle | None = None
         self._to_log: list[tuple[Turn, EvalLog]] = []
         self.fillers: dict[str, tuple[np.ndarray, int]] = {}
 
     # ---------------- hearing ----------------
-    def _emit(self, text: str, t_end: float, t_stt: float) -> None:
+    def _emit(self, text: str, t_end: float, t_stt: float, lang: str | None = None) -> None:
         who = guess_speaker(self.bb)
         turn = Turn(who, text, t_end)
         turn.stt = round(t_stt - t_end, 3)
+        turn.lang = lang or ""
         self._turns[text] = turn
         self.bb.heard.append((who, text))
         self.bb.push_event("heard_voice")
@@ -80,11 +81,12 @@ class VoiceIO:
 
     def _flush_pending(self) -> None:
         if self._pending:
-            text, t_end = self._pending
+            text, t_end, lang = self._pending
             self._pending = None
-            self._emit(text, t_end, time.monotonic())
+            self._emit(text, t_end, time.monotonic(), lang)
 
-    def _on_text(self, text: str, t_end: float | None = None, t_stt: float | None = None) -> None:
+    def _on_text(self, text: str, t_end: float | None = None, t_stt: float | None = None,
+                 lang: str | None = None) -> None:
         now = time.monotonic()
         t_end = now if t_end is None else t_end
         t_stt = now if t_stt is None else t_stt
@@ -95,10 +97,10 @@ class VoiceIO:
             text = self._pending[0].rstrip("，,… ") + "，" + text
             self._pending = None
         if self.hold_continuation and _CONTINUES.search(text):
-            self._pending = (text, t_end)
+            self._pending = (text, t_end, lang)
             self._pending_handle = asyncio.get_running_loop().call_later(self.hold_continuation, self._flush_pending)
             return
-        self._emit(text, t_end, t_stt)
+        self._emit(text, t_end, t_stt, lang)
 
     def take_turn(self, text: str) -> Turn | None:
         return self._turns.pop(text, None)
@@ -124,7 +126,8 @@ class VoiceIO:
                     log.warning("stt failed: %s", e)
                     continue
                 if text and self._loop:
-                    self._loop.call_soon_threadsafe(self._on_text, text, t_end, time.monotonic())
+                    lang = getattr(self.stt, "last_language", None)
+                    self._loop.call_soon_threadsafe(self._on_text, text, t_end, time.monotonic(), lang)
         finally:
             self.source.stop()
 
