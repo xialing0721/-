@@ -1,0 +1,40 @@
+"""Runtime configuration, read from environment variables."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+def _env(name: str, default: str) -> str:
+    return os.environ.get(name, default)
+
+
+@dataclass
+class Config:
+    # DeepSeek
+    api_key: str = field(default_factory=lambda: _env("DEEPSEEK_API_KEY", ""))
+    base_url: str = field(default_factory=lambda: _env("DEEPSEEK_BASE_URL", "https://api.deepseek.com"))
+    model: str = field(default_factory=lambda: _env("DEEPSEEK_MODEL", "deepseek-chat"))
+    llm_timeout: float = float(_env("DEEPSEEK_TIMEOUT", "8"))
+    llm_max_calls_per_min: int = int(_env("DEEPSEEK_MAX_CALLS_PER_MIN", "20"))
+
+    # VRChat OSC
+    osc_host: str = _env("VRC_OSC_HOST", "127.0.0.1")
+    osc_send_port: int = int(_env("VRC_OSC_SEND_PORT", "9000"))
+    osc_recv_port: int = int(_env("VRC_OSC_RECV_PORT", "9001"))
+
+    # Loop rates (seconds)
+    reflex_period: float = 0.05
+    tactics_period: float = 0.2
+    strategy_min_period: float = 2.0
+    strategy_max_period: float = 10.0
+
+    # Chatbox
+    chat_min_interval: float = 1.6
+    persona: str = field(default_factory=lambda: _env(
+        "VRC_AI_PERSONA",
+        "你是一个在 VRChat 里玩耍的友好 AI 角色，说话简短活泼，会主动告诉别人自己是 AI。",
+    ))
+
+    # Use fake OSC / perception (no VRChat needed)
+    mock: bool = _env("VRC_AI_MOCK", "0") == "1"

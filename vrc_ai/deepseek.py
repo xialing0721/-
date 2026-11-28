@@ -1,0 +1,66 @@
+"""Minimal async DeepSeek (OpenAI-compatible) client using only the standard library."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+import urllib.request
+from collections import deque
+
+log = logging.getLogger(__name__)
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+class DeepSeekClient:
+    def __init__(self, api_key: str, base_url: str, model: str, timeout: float = 8.0, max_calls_per_min: int = 20):
+        self.api_key, self.base_url, self.model = api_key, base_url.rstrip("/"), model
+        self.timeout = timeout
+        self.max_calls_per_min = max_calls_per_min
+        self._calls: deque[float] = deque()
+
+    @property
+    def available(self) -> bool:
+        return bool(self.api_key)
+
+    def _rate_ok(self) -> bool:
+        now = time.monotonic()
+        while self._calls and now - self._calls[0] > 60:
+            self._calls.popleft()
+        return len(self._calls) < self.max_calls_per_min
+
+    def _post(self, payload: dict) -> dict:
+        req = urllib.request.Request(
+            f"{self.base_url}/chat/completions",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"},
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            return json.loads(r.read())
+
+    async def chat(self, messages: list[dict], *, json_mode: bool = False,
+                   temperature: float = 0.7, max_tokens: int = 300) -> str:
+        if not self.available:
+            raise LLMError("DEEPSEEK_API_KEY not set")
+        if not self._rate_ok():
+            raise LLMError("rate limited (local)")
+        self._calls.append(time.monotonic())
+        payload = {"model": self.model, "messages": messages,
+                   "temperature": temperature, "max_tokens": max_tokens}
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        try:
+            data = await asyncio.wait_for(asyncio.to_thread(self._post, payload), self.timeout + 1)
+            return data["choices"][0]["message"]["content"] or ""
+        except Exception as e:  # network, timeout, bad JSON
+            raise LLMError(str(e)) from e
+
+    async def chat_json(self, messages: list[dict], **kw) -> dict:
+        text = await self.chat(messages, json_mode=True, **kw)
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError as e:
+            raise LLMError(f"bad json: {text[:100]}") from e
