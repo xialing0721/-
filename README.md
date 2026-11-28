@@ -32,6 +32,13 @@ pip install -r requirements-vision.txt
 python -m vrc_ai.main --vision
 ```
 
+开启语音（听别人说话 → DeepSeek 回复 → 用语音说出来，同时发到聊天框）：
+
+```bash
+pip install -r requirements-voice.txt
+python -m vrc_ai.main --voice --vision
+```
+
 运行测试：
 
 ```bash
@@ -55,6 +62,40 @@ python -m pytest -q tests
 | `VRC_TURN_RATE` | `90` | `LookHorizontal=1` 时每秒转多少度，用于两次识别之间推算方向 |
 | `VRC_SELF_NAME` | 空 | 自己的名字，避免把自己识别成玩家 |
 | `VRC_CAPTURE_MONITOR` | `1` | 截哪块屏幕 |
+
+## 语音接线（Windows）
+
+需要两条虚拟声卡线，例如 [VB-Audio](https://vb-audio.com/Cable/) 的 **VB-CABLE** 和 **VB-CABLE A+B**（都免费）：
+
+```
+AI 说话:  TTS ──► "CABLE Input"   ═══►  "CABLE Output"  ──► VRChat 麦克风
+AI 听:    VRChat 声音输出 ──► "CABLE-B Input" ═══► "CABLE-B Output" ──► AI (Whisper)
+```
+
+1. VRChat 设置 → 音频 → 麦克风选 **CABLE Output**。
+2. Windows 声音设置 → 应用音量和设备首选项 → VRChat.exe 的输出选 **CABLE-B Input**。
+   （自己还想听：在"声音控制面板 → 录制 → CABLE-B Output → 属性 → 侦听"里勾选"侦听此设备"。）
+3. 查看设备名并设置环境变量：
+
+```bash
+python -m vrc_ai.main --list-audio
+```
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `VRC_AI_VOICE` | `0` | `1` = 开启语音（同 `--voice`） |
+| `VRC_LISTEN_DEVICE` | 系统默认 | AI 从哪里听，例如 `CABLE-B Output` |
+| `VRC_SPEAK_DEVICE` | 系统默认 | AI 往哪里说，例如 `CABLE Input` |
+| `VRC_TTS` | `edge` | `edge`（在线，中文音色好）/ `pyttsx3`（离线，Windows 自带语音）/ `espeak` |
+| `VRC_TTS_VOICE` | `zh-CN-XiaoxiaoNeural` | Edge 音色，如 `zh-CN-YunxiNeural`（男）、`zh-CN-XiaoyiNeural` |
+| `VRC_STT_MODEL` | `small` | Whisper 模型：`base` 更快，`medium` 更准；有 NVIDIA 显卡会自动用 GPU |
+| `VRC_STT_LANG` | `zh` | 留空 = 自动识别语言 |
+| `EDGE_TTS_CAFILE` | 空 | 公司/学校网络有 HTTPS 代理时，指定证书文件 |
+
+说明：
+- AI 说话时会暂停收听（半双工），不会把自己的声音当成别人在说话。
+- 语音本身不带名字，AI 会把说话人猜成 6 米内最近的玩家（需要开 `--vision`），否则记为"附近的人"。
+- 已过滤 Whisper 在静音/音乐时常见的幻觉文本（如"字幕由…提供"、"谢谢观看"）。
 
 ## 视觉校准
 

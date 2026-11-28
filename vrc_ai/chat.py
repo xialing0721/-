@@ -40,8 +40,11 @@ class Chat:
         self.queue: deque[str] = deque(maxlen=10)
         self.history: deque[dict] = deque(maxlen=16)
         self._last_sent = 0.0
+        self.on_say: list = []           # e.g. VoiceIO.say -> also speak it aloud
 
     def say(self, text: str) -> None:
+        for cb in self.on_say:
+            cb(text)
         for part in split_chat(sanitize(text)):
             self.queue.append(part)
 

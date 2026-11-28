@@ -44,5 +44,14 @@ class Config:
     self_name: str = _env("VRC_SELF_NAME", "")
     capture_monitor: int = int(_env("VRC_CAPTURE_MONITOR", "1"))
 
+    # Voice. Route audio with virtual cables, see README.
+    voice: bool = _env("VRC_AI_VOICE", "0") == "1"
+    listen_device: str = _env("VRC_LISTEN_DEVICE", "")      # where VRChat's sound comes in, e.g. "CABLE-B Output"
+    speak_device: str = _env("VRC_SPEAK_DEVICE", "")        # VRChat's mic input, e.g. "CABLE Input"
+    tts: str = _env("VRC_TTS", "edge")                      # edge | pyttsx3 | espeak
+    tts_voice: str = _env("VRC_TTS_VOICE", "zh-CN-XiaoxiaoNeural")
+    stt_model: str = _env("VRC_STT_MODEL", "small")         # tiny/base/small/medium/large-v3
+    stt_lang: str = _env("VRC_STT_LANG", "zh")              # "" = auto detect
+
     # Use fake OSC / perception (no VRChat needed)
     mock: bool = _env("VRC_AI_MOCK", "0") == "1"

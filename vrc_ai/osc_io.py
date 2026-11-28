@@ -15,7 +15,8 @@ class OscIO:
         self.host, self.send_port, self.recv_port, self.mock = host, send_port, recv_port, mock
         self._client = None
         self._transport = None
-        self.sent: list[tuple[str, Any]] = []        # recorded in mock mode
+        self.sent: list[tuple[str, Any]] = []        # recorded in mock mode (last 500)
+        self.chat_log: list[str] = []                 # every chatbox line ever sent (debugging / tests)
         self._handlers: list[Callable[[str, Any], None]] = []
         if not mock:
             from pythonosc.udp_client import SimpleUDPClient
@@ -58,6 +59,7 @@ class OscIO:
         self.apply(Action.stop())
 
     def chatbox(self, text: str, notify: bool = False) -> None:
+        self.chat_log.append(text[:144])
         self.send("/chatbox/input", [text[:144], True, notify])
 
     def typing(self, on: bool) -> None:

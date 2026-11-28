@@ -40,9 +40,18 @@ def make_perception(cfg: Config) -> Perception:
     return Perception()
 
 
+def make_voice(cfg: Config, bb: Blackboard):
+    from .voice.audio_io import MicStream, Speaker
+    from .voice.stt import WhisperStt
+    from .voice.tts import make_tts
+    from .voice.voice_io import VoiceIO
+    return VoiceIO(MicStream(cfg.listen_device or None), WhisperStt(cfg.stt_model, cfg.stt_lang or None),
+                   make_tts(cfg.tts, cfg.tts_voice), Speaker(cfg.speak_device or None), bb)
+
+
 class Agent:
     def __init__(self, cfg: Config, perception: Perception | None = None, osc: OscIO | None = None,
-                 llm: DeepSeekClient | None = None):
+                 llm: DeepSeekClient | None = None, voice=None):
         self.cfg = cfg
         self.bb = Blackboard()
         self.osc = osc or OscIO(cfg.osc_host, cfg.osc_send_port, cfg.osc_recv_port, mock=cfg.mock)
@@ -59,6 +68,9 @@ class Agent:
         self.last_tick = time.monotonic()
         self.clock = 0.0          # control-loop time, advances by dt (same in live and simulated runs)
         self.osc.on_message(lambda a, v: self.perception.on_osc(self.bb, a, v))
+        self.voice = voice if voice is not None else (make_voice(cfg, self.bb) if cfg.voice else None)
+        if self.voice:
+            self.chat.on_say.append(self.voice.say)
 
     # ---- one control tick (perception + reflex + tactics) ----
     def control_tick(self, dt: float, run_tactics: bool) -> Action:
@@ -112,10 +124,13 @@ class Agent:
         await self.osc.start_server()
         if hasattr(self.perception, "start"):
             self.perception.start()
+        coros = [self.control_loop(), self.strategy_loop(), self.watchdog(),
+                 self.chat.run(self.bb, lambda: str(self.plugin.summarize(self.bb)))]
+        if self.voice:
+            coros.append(self.voice.run())
+        tasks = [asyncio.create_task(c) for c in coros]
+        await asyncio.sleep(0)                       # let voice set up its queue before the greeting
         self.chat.say("你好～我是 AI 控制的角色 (DeepSeek)")
-        tasks = [asyncio.create_task(c) for c in (
-            self.control_loop(), self.strategy_loop(), self.watchdog(),
-            self.chat.run(self.bb, lambda: str(self.plugin.summarize(self.bb))))]
         try:
             if seconds:
                 await asyncio.sleep(seconds)
@@ -124,6 +139,8 @@ class Agent:
         finally:
             for t in tasks:
                 t.cancel()
+            if self.voice:
+                self.voice.stop()
             if hasattr(self.perception, "stop"):
                 self.perception.stop()
             self.osc.close()
@@ -134,12 +151,19 @@ def main() -> None:
     ap.add_argument("--seconds", type=float, default=None, help="stop after N seconds")
     ap.add_argument("--mock", action="store_true", help="offline simulation, no VRChat needed")
     ap.add_argument("--vision", action="store_true", help="read players from the screen (OCR nameplates)")
+    ap.add_argument("--voice", action="store_true", help="listen (Whisper) and speak (TTS) via audio devices")
+    ap.add_argument("--list-audio", action="store_true", help="print audio devices and exit")
     ap.add_argument("--tag", action="store_true", help="(mock) start a tag game where player0 is the tagger")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = Config()
     cfg.mock = cfg.mock or args.mock
     cfg.vision = cfg.vision or args.vision
+    cfg.voice = cfg.voice or args.voice
+    if args.list_audio:
+        import sounddevice as sd
+        print(sd.query_devices())
+        return
     agent = Agent(cfg)
     if args.tag:
         agent.bb.game_state.update(tag_active=True, tagger="player0")

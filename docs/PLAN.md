@@ -158,8 +158,9 @@ class GamePlugin:
 | P2 独立游戏逻辑（3–5 天） | Blackboard、三层决策、插件框架、IdleWander | 断网时也能自主漫步、防卡死 |
 | P3 感知（1 周） | 屏幕截图 + OCR/YOLO、STT 语音输入、TTS 语音输出 | 能"看到"附近玩家、听懂语音 |
 
-> **进度**：P0–P2 已完成；P3 视觉部分已完成（名牌 OCR → 方向/距离 → 平滑跟踪 + 转向推算，鬼抓人提示文字识别，校准工具），
-> 语音输入/输出待做。
+> **进度**：P0–P3 已完成。
+> 视觉：名牌 OCR → 方向/距离 → 平滑跟踪 + 转向推算，鬼抓人提示文字识别，校准工具。
+> 语音：能量 VAD 分句 → faster-whisper（简体中文）→ 对话；Edge TTS / pyttsx3 / espeak → 虚拟声卡；半双工防自听。
 | P4 具体游戏（每个 2–5 天） | TagGame 等插件 + 针对性视觉识别 | 能在指定世界完整玩一局 |
 | P5 优化 | 延迟、成本、日志回放、提示词调优 | 平均决策延迟 <2s，每小时费用可控 |
 
@@ -179,6 +180,7 @@ vrc_ai/
   strategist.py      战略层（调用 DeepSeek，失败回落）
   chat.py            对话层（聊天框队列、144 字分段、速率限制）
   perception.py      感知层：OSC 回传、模拟世界 MockPerception、屏幕视觉 ScreenPerception
+  voice/             VAD（vad.py）、语音识别（stt.py）、语音合成（tts.py）、声卡（audio_io.py）、收发调度（voice_io.py）
   vision/            名牌 OCR（nameplates.py）、跟踪（tracker.py）、截屏、OCR 后端、校准工具
   games/
     base.py          GamePlugin 基类

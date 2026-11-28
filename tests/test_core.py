@@ -78,7 +78,7 @@ def test_agent_runs_offline():
     asyncio.run(agent.run(seconds=1.0))
     assert agent.plugin.name == "tag"
     addrs = {a for a, _ in agent.osc.sent}
-    assert "/input/Vertical" in addrs and "/chatbox/input" in addrs
+    assert "/input/Vertical" in addrs and any("AI" in c for c in agent.osc.chat_log)
     assert agent.osc.sent[-1][0].startswith("/input")          # released on exit
 
 

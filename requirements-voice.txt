@@ -1,0 +1,7 @@
+# Optional: voice (python -m vrc_ai.main --voice)
+numpy>=1.24
+sounddevice>=0.4      # needs PortAudio (bundled on Windows/macOS wheels; Linux: apt install libportaudio2)
+faster-whisper>=1.0   # speech-to-text; model downloads on first run (small ≈ 460 MB)
+edge-tts>=6.1         # online Chinese voices (default)
+miniaudio>=1.59       # decode edge-tts mp3
+# pyttsx3             # optional offline TTS using Windows voices (VRC_TTS=pyttsx3)
