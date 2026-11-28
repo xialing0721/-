@@ -53,5 +53,9 @@ class Config:
     stt_model: str = _env("VRC_STT_MODEL", "small")         # tiny/base/small/medium/large-v3
     stt_lang: str = _env("VRC_STT_LANG", "zh")              # "" = auto detect
 
+    # VR body through the AnyaDance SteamVR driver (virtual HMD + controllers + trackers)
+    vr_body: bool = _env("VRC_AI_VR_BODY", "0") == "1"
+    anyadance_port: int = int(_env("ANYADANCE_PORT", "39570"))
+
     # Use fake OSC / perception (no VRChat needed)
     mock: bool = _env("VRC_AI_MOCK", "0") == "1"

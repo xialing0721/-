@@ -17,7 +17,8 @@ SYSTEM = """你是 VRChat 里一个 AI 玩家的"战略大脑"。你只负责决
 游戏规则/说明：{rules}
 可选意图（只能从中选择一个）：
 {intents}
-严格输出 JSON：{{"intent": "<意图名>", "args": {{}}, "say": "<可选，想在聊天框说的话，<=40字，没有就留空>", "reason": "<简短理由>"}}"""
+严格输出 JSON：{{"intent": "<意图名>", "args": {{}}, "say": "<可选，想在聊天框说的话，<=40字，没有就留空>", "gesture": "<可选肢体动作: wave/nod/shake/point/clap/thumbs_up/dance，没有就留空>", "reason": "<简短理由>"}}
+只在有理由时才说话或做动作，不要每次都说。"""
 
 
 class Strategist:

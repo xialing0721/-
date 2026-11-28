@@ -51,7 +51,7 @@ def make_voice(cfg: Config, bb: Blackboard):
 
 class Agent:
     def __init__(self, cfg: Config, perception: Perception | None = None, osc: OscIO | None = None,
-                 llm: DeepSeekClient | None = None, voice=None):
+                 llm: DeepSeekClient | None = None, voice=None, body=None):
         self.cfg = cfg
         self.bb = Blackboard()
         self.osc = osc or OscIO(cfg.osc_host, cfg.osc_send_port, cfg.osc_recv_port, mock=cfg.mock)
@@ -68,9 +68,29 @@ class Agent:
         self.last_tick = time.monotonic()
         self.clock = 0.0          # control-loop time, advances by dt (same in live and simulated runs)
         self.osc.on_message(lambda a, v: self.perception.on_osc(self.bb, a, v))
+        self.body = body if body is not None else (self._make_body() if cfg.vr_body else None)
+        self.driver_log = None
+        self._pending_gesture: str | None = None
+        if self.body and hasattr(self.perception, "yaw_source"):
+            self.perception.yaw_source = lambda: self.body.head_yaw
         self.voice = voice if voice is not None else (make_voice(cfg, self.bb) if cfg.voice else None)
         if self.voice:
             self.chat.on_say.append(self.voice.say)
+
+    def _make_body(self):
+        from .vr_body import VRBody
+        return VRBody(port=self.cfg.anyadance_port, turn_rate_dps=self.cfg.turn_rate_dps)
+
+    def auto_gaze(self, out: Action) -> Action:
+        """VR body: look at the nearest player in front of us (bearing is relative to the current view)."""
+        if out.look is not None or not self.body:
+            return out
+        p = self.bb.nearest("player")
+        look = 0.0
+        if p and p.distance < 8 and abs(p.bearing) < 60:
+            look = self.body.state.look_yaw + p.bearing
+        out.look = look
+        return out
 
     # ---- one control tick (perception + reflex + tactics) ----
     def control_tick(self, dt: float, run_tactics: bool) -> Action:
@@ -88,7 +108,13 @@ class Agent:
             self.action = self.plugin.tick(self.bb, self.intent, self.cfg.tactics_period)
         override = self.reflex.check(self.bb, self.action, now=self.clock)
         out = override or self.action
-        self.osc.apply(out)
+        if self._pending_gesture and not out.gesture:
+            out = Action(**{**out.__dict__, "gesture": self._pending_gesture})
+            self._pending_gesture = None
+        if self.body:
+            self.body.apply(self.auto_gaze(out))
+        else:
+            self.osc.apply(out)
         self.perception.last_action = out
         self.last_tick = time.monotonic()
         return out
@@ -111,6 +137,8 @@ class Agent:
                 self.intent = new
                 if new.say:
                     self.chat.say(new.say)
+                if new.gesture:
+                    self._pending_gesture = new.gesture
             await asyncio.sleep(0.25)
 
     async def watchdog(self) -> None:
@@ -119,11 +147,21 @@ class Agent:
             if time.monotonic() - self.last_tick > 1.0:
                 log.error("control loop stalled, releasing inputs")
                 self.osc.release_all()
+                if self.body:
+                    self.body.release_all()
 
     async def run(self, seconds: float | None = None) -> None:
         await self.osc.start_server()
         if hasattr(self.perception, "start"):
             self.perception.start()
+        if self.body:
+            self.body.start()
+            from .vr_body import DriverLog
+            try:
+                self.driver_log = DriverLog()
+                self.driver_log.start()
+            except OSError as e:
+                log.warning("AnyaDance log listener unavailable: %s", e)
         coros = [self.control_loop(), self.strategy_loop(), self.watchdog(),
                  self.chat.run(self.bb, lambda: str(self.plugin.summarize(self.bb)))]
         if self.voice:
@@ -141,6 +179,10 @@ class Agent:
                 t.cancel()
             if self.voice:
                 self.voice.stop()
+            if self.body:
+                self.body.stop()
+            if self.driver_log:
+                self.driver_log.stop()
             if hasattr(self.perception, "stop"):
                 self.perception.stop()
             self.osc.close()
@@ -152,6 +194,7 @@ def main() -> None:
     ap.add_argument("--mock", action="store_true", help="offline simulation, no VRChat needed")
     ap.add_argument("--vision", action="store_true", help="read players from the screen (OCR nameplates)")
     ap.add_argument("--voice", action="store_true", help="listen (Whisper) and speak (TTS) via audio devices")
+    ap.add_argument("--vr-body", action="store_true", help="drive a full VR body through the AnyaDance driver")
     ap.add_argument("--list-audio", action="store_true", help="print audio devices and exit")
     ap.add_argument("--tag", action="store_true", help="(mock) start a tag game where player0 is the tagger")
     args = ap.parse_args()
@@ -160,6 +203,7 @@ def main() -> None:
     cfg.mock = cfg.mock or args.mock
     cfg.vision = cfg.vision or args.vision
     cfg.voice = cfg.voice or args.voice
+    cfg.vr_body = cfg.vr_body or args.vr_body
     if args.list_audio:
         import sounddevice as sd
         print(sd.query_devices())

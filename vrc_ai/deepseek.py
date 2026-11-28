@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import time
+import urllib.error
 import urllib.request
 from collections import deque
 
@@ -21,6 +22,8 @@ class DeepSeekClient:
         self.timeout = timeout
         self.max_calls_per_min = max_calls_per_min
         self._calls: deque[float] = deque()
+        self.stats = {"calls": 0, "errors": 0, "prompt_tokens": 0, "completion_tokens": 0,
+                      "cache_hit_tokens": 0, "latencies": []}
 
     @property
     def available(self) -> bool:
@@ -52,11 +55,24 @@ class DeepSeekClient:
                    "temperature": temperature, "max_tokens": max_tokens}
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
+        t0 = time.monotonic()
+        self.stats["calls"] += 1
         try:
             data = await asyncio.wait_for(asyncio.to_thread(self._post, payload), self.timeout + 1)
-            return data["choices"][0]["message"]["content"] or ""
+            content = data["choices"][0]["message"]["content"] or ""
+        except urllib.error.HTTPError as e:
+            self.stats["errors"] += 1
+            body = e.read()[:300].decode(errors="replace")
+            raise LLMError(f"HTTP {e.code}: {body}") from e
         except Exception as e:  # network, timeout, bad JSON
-            raise LLMError(str(e)) from e
+            self.stats["errors"] += 1
+            raise LLMError(str(e) or type(e).__name__) from e
+        self.stats["latencies"].append(time.monotonic() - t0)
+        u = data.get("usage") or {}
+        self.stats["prompt_tokens"] += u.get("prompt_tokens", 0)
+        self.stats["completion_tokens"] += u.get("completion_tokens", 0)
+        self.stats["cache_hit_tokens"] += u.get("prompt_cache_hit_tokens", 0)
+        return content
 
     async def chat_json(self, messages: list[dict], **kw) -> dict:
         text = await self.chat(messages, json_mode=True, **kw)

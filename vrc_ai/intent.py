@@ -6,6 +6,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+GESTURE_NAMES = ("wave", "nod", "shake", "point", "clap", "thumbs_up", "dance")
+
+
 @dataclass
 class Intent:
     name: str
@@ -13,6 +16,7 @@ class Intent:
     say: str | None = None
     reason: str = ""
     source: str = "local"          # "llm" | "local"
+    gesture: str | None = None       # one-shot body gesture chosen by the LLM
     created: float = field(default_factory=time.monotonic)
 
     def age(self) -> float:
@@ -28,10 +32,13 @@ class Action:
     jump: bool = False
     run: bool = False
     emote: int | None = None   # /avatar/parameters/Emote
+    look: float | None = None  # VR body: head yaw relative to body (deg, + = right)
+    gesture: str | None = None # VR body: wave / nod / shake / point / clap / thumbs_up / dance
 
     def clamp(self) -> "Action":
         c = lambda v: max(-1.0, min(1.0, float(v)))
-        return Action(c(self.forward), c(self.strafe), c(self.turn), bool(self.jump), bool(self.run), self.emote)
+        return Action(c(self.forward), c(self.strafe), c(self.turn), bool(self.jump), bool(self.run), self.emote,
+                      self.look, self.gesture)
 
     @staticmethod
     def stop() -> "Action":
@@ -47,6 +54,7 @@ def parse_intent(data: Any, allowed: dict[str, str], default: str) -> Intent:
     say = data.get("say")
     say = say.strip()[:300] if isinstance(say, str) and say.strip() else None
     reason = str(data.get("reason", ""))[:200]
+    gesture = data.get("gesture") if data.get("gesture") in GESTURE_NAMES else None
     if name not in allowed:
         return Intent(default, say=say, reason=f"unknown intent {name!r}")
-    return Intent(name, args, say, reason, source="llm")
+    return Intent(name, args, say, reason, source="llm", gesture=gesture)

@@ -81,6 +81,8 @@ class ScreenPerception(Perception):
         self.turn_rate_dps = turn_rate_dps
         self.ocr_period = ocr_period
         self.tracker = EntityTracker()
+        self.yaw_source = None          # VR body: callable -> world yaw of the view (deg)
+        self._last_yaw = None
         self.clock = clock or time.monotonic
         self._lock = threading.Lock()
         self._pending: tuple[list, str] | None = None
@@ -125,7 +127,12 @@ class ScreenPerception(Perception):
 
     # --- control-loop side (fast, no OCR here) ---
     def update(self, bb: Blackboard, dt: float) -> None:
-        if self.last_action is not None and self.last_action.turn:
+        if self.yaw_source is not None:
+            yaw = self.yaw_source()
+            if self._last_yaw is not None:
+                self.tracker.rotate((yaw - self._last_yaw + 180) % 360 - 180)
+            self._last_yaw = yaw
+        elif self.last_action is not None and self.last_action.turn:
             self.tracker.rotate(self.last_action.turn * self.turn_rate_dps * dt)
         with self._lock:
             pending, self._pending = self._pending, None
